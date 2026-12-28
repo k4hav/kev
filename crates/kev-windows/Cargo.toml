@@ -1,0 +1,8 @@
+[package]
+name = "kev-windows"
+version.workspace = true
+edition.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tao.workspace = true
+wry.workspace = true

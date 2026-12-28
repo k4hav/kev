@@ -1,0 +1,22 @@
+[package]
+name = "kev-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "kev"
+path = "src/main.rs"
+
+[dependencies]
+kev-core.workspace = true
+tao.workspace = true
+wry.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+kev-linux.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+kev-windows.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+kev-macos.workspace = true

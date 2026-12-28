@@ -1,0 +1,8 @@
+[package]
+name = "kev-linux"
+version.workspace = true
+edition.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tao.workspace = true
+wry.workspace = true

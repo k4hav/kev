@@ -1,0 +1,4 @@
+[package]
+name = "kev-core"
+version.workspace = true
+edition.workspace = true
