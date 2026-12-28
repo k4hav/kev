@@ -1,12 +1,12 @@
 # Kev
 
-\<p align="center">
-&#x20; \<strong>A lightweight, fast, privacy-focused browser built with Rust.\</strong>
-\</p>
+<p align="center">
+  <strong>A lightweight, fast, privacy-focused browser built with Rust.</strong>
+</p>
 
-\<p align="center">
-&#x20; Built for speed. Designed for privacy. Made to stay lightweight.
-\</p>
+<p align="center">
+  Built for speed. Designed for privacy. Made to stay lightweight.
+</p>
 
 ---
 
