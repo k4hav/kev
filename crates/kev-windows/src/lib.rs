@@ -1,10 +1,11 @@
 //! Windows (WebView2) code.
 #![cfg(target_os = "windows")]
 
-use tao::window::Window;
-use wry::{WebView, WebViewBuilder};
+use std::path::PathBuf;
 
-/// Attaches the webview directly to the window.
-pub fn attach(builder: WebViewBuilder, window: &Window) -> Result<WebView, Box<dyn std::error::Error>> {
-    Ok(builder.build(window)?)
+/// Opens the browser window. Data is kept in %APPDATA%\kev.
+pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    let base = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;
+    let folder = PathBuf::from(base).join("kev");
+    kev_desktop::run(input, folder)
 }

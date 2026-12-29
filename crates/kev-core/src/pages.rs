@@ -1,0 +1,277 @@
+//! Icons and the built-in pages: kev://home, kev://history and kev://settings.
+
+use crate::store::{ACCENTS, SEARCH_ENGINES, Settings, Store};
+use std::hash::{BuildHasher, RandomState};
+
+/// Rounded line icons on a 24x24 grid.
+pub fn icon(name: &str, color: &str) -> String {
+    let path = match name {
+        "back" => "M19 12H5M11 6l-6 6 6 6",
+        "forward" => "M5 12h14M13 6l6 6-6 6",
+        "reload" => "M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4v5h-5",
+        "close" => "M7 7l10 10M17 7L7 17",
+        "home" => "M4 11l8-7 8 7M6 9.5V20h4v-5h4v5h4V9.5",
+        "add" => "M12 5v14M5 12h14",
+        "minus" => "M5 12h14",
+        "up" => "M6 15l6-6 6 6",
+        "down" => "M6 9l6 6 6-6",
+        "menu" => "M12 5.5h.01M12 12h.01M12 18.5h.01",
+        "search" => "M11 4.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13zM20 20l-4.3-4.3",
+        "lock" => "M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v9h-13z",
+        "globe" => {
+            "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"
+        }
+        "shield" => "M12 3l7 3v5c0 4.600-3 8.400-7 10-4-1.600-7-5.400-7-10V6zM9 12l2 2 4-4",
+        "shield-off" => "M12 3l7 3v5c0 4.600-3 8.400-7 10-4-1.600-7-5.400-7-10V6zM4 4l16 16",
+        "star" | "star-filled" => {
+            "M12 3.800l2.500 5.200 5.700.8-4.100 4 1 5.700-5.100-2.700-5.100 2.700 1-5.700-4.100-4 5.700-.8z"
+        }
+        "history" => "M4 12a8 8 0 1 0 2.300-5.600L4 9M4 4v5h5M12 8v4.500l3 2",
+        "settings" => {
+            "M4 7h9M19 7h1M4 17h1M11 17h9M16 4.500a2.500 2.500 0 1 0 0 5a2.500 2.500 0 0 0 0-5zM8 14.500a2.500 2.500 0 1 0 0 5a2.500 2.500 0 0 0 0-5z"
+        }
+        _ => "",
+    };
+    let fill = if name == "star-filled" { color } else { "none" };
+    let width = if name == "menu" { "3" } else { "1.9" };
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\">\
+         <path d=\"{path}\" fill=\"{fill}\" stroke=\"{color}\" stroke-width=\"{width}\" \
+         stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+    )
+}
+
+/// A secret that only our own settings page knows, new on every start.
+pub fn token() -> String {
+    let one = RandomState::new().hash_one(1);
+    let two = RandomState::new().hash_one(2);
+    format!("{one:x}{two:x}")
+}
+
+/// Reads "kev://set?token=..&key=..&value=..". Returns (key, value).
+pub fn parse_action(url: &str, token: &str) -> Option<(String, String)> {
+    let query = url.split_once("set")?.1.split_once('?')?.1;
+    let get = |name: &str| {
+        query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.to_string())
+    };
+    (get("token")? == token).then_some((get("key")?, get("value")?))
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn shell(title: &str, settings: &Settings, body: &str) -> String {
+    let c = settings.colors();
+    format!(
+        "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\">\
+         <title>{title}</title><style>\
+         :root{{--p:{};--op:{};--c:{}}}{CSS}</style>{body}",
+        c.primary, c.on_primary, c.container
+    )
+}
+
+const CSS: &str = "
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#141218;color:#e6e0e9;
+  font:15px system-ui,sans-serif}
+a{color:inherit;text-decoration:none}
+main{max-width:720px;margin:0 auto;padding:48px 20px}
+h1{font-weight:500;margin:0 0 24px}
+h2{font-size:14px;color:var(--p);margin:28px 0 8px 8px}
+.card{background:#211f26;border-radius:24px;overflow:hidden}
+.row{display:flex;align-items:center;justify-content:space-between;gap:16px;
+  padding:16px 22px;border-top:1px solid #2b2930;flex-wrap:wrap}
+.row:first-child{border-top:0}
+a.row:hover{background:#2b2930}
+.row small{display:block;color:#cac4d0;margin-top:3px}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{padding:8px 16px;border-radius:999px;border:1px solid #49454f}
+.chip:hover{background:#2b2930}
+.chip.on{background:var(--c);border-color:var(--c)}
+.dot{width:32px;height:32px;border-radius:50%;padding:0;border:3px solid transparent}
+.dot.on{border-color:#e6e0e9}
+.switch{width:52px;height:32px;border-radius:999px;background:#49454f;position:relative;flex:none}
+.switch::after{content:'';position:absolute;top:6px;left:6px;width:20px;height:20px;
+  border-radius:50%;background:#cac4d0;transition:.2s}
+.switch.on{background:var(--p)}
+.switch.on::after{left:26px;background:var(--op)}
+.home{display:flex;flex-direction:column;align-items:center;justify-content:center;
+  min-height:100vh;gap:28px;padding:20px;
+  background:radial-gradient(ellipse at 50% 0,color-mix(in srgb,var(--c) 45%,transparent),transparent 60%)}
+.home h1{font-size:64px;font-weight:700;letter-spacing:-3px;color:var(--p);margin:0}
+.greet{color:#cac4d0;font-size:18px;margin-top:-22px}
+form{display:flex;align-items:center;gap:12px;width:min(640px,100%);height:58px;padding:0 8px 0 22px;
+  background:#2b2930;border:2px solid transparent;border-radius:999px}
+form:focus-within{border-color:var(--p)}
+form input{flex:1;min-width:0;background:none;border:0;outline:0;color:inherit;font:inherit;font-size:17px}
+form button{border:0;border-radius:999px;height:42px;padding:0 22px;background:var(--p);
+  color:var(--op);font:600 15px system-ui}
+.tiles{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;max-width:640px}
+.tile{width:100px;padding:14px 6px;border-radius:20px;display:flex;flex-direction:column;
+  align-items:center;gap:10px;font-size:13px}
+.tile:hover{background:#2b2930}
+.tile b{width:48px;height:48px;border-radius:50%;background:var(--c);display:grid;place-items:center;font-size:19px}
+.tile span{max-width:88px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.corner{position:fixed;right:18px;bottom:18px;padding:12px;border-radius:50%;background:#211f26;display:flex}
+";
+
+/// The page for a kev:// address. `note` describes the ad blocker on this platform.
+pub fn render(url: &str, store: &Store, token: &str, note: &str) -> String {
+    let settings = store.settings();
+    match url.trim_end_matches('/') {
+        "kev://history" => history(store, &settings),
+        "kev://settings" => settings_page(&settings, token, note),
+        _ => home(store, &settings),
+    }
+}
+
+fn home(store: &Store, settings: &Settings) -> String {
+    let mut links: Vec<(String, String)> = store
+        .bookmarks()
+        .into_iter()
+        .take(8)
+        .map(|p| (p.url, p.title))
+        .collect();
+    if links.is_empty() {
+        links = [
+            ("https://youtube.com", "YouTube"),
+            ("https://github.com", "GitHub"),
+            ("https://wikipedia.org", "Wikipedia"),
+            ("https://reddit.com", "Reddit"),
+        ]
+        .map(|(url, name)| (url.to_string(), name.to_string()))
+        .into();
+    }
+    let tiles: String = links
+        .iter()
+        .map(|(url, name)| {
+            let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
+            format!(
+                "<a class=tile href=\"{}\"><b>{}</b><span>{}</span></a>",
+                escape(url),
+                escape(&letter),
+                escape(name)
+            )
+        })
+        .collect();
+    // Each engine takes the query in a "q" parameter
+    let action = settings.search_url().trim_end_matches("?q=");
+    let search = icon("search", "#cac4d0");
+    let gear = icon("settings", "#cac4d0");
+    let body = format!(
+        "<div class=home><h1>kev</h1><div class=greet id=g></div>\
+         <form action=\"{action}\">{search}<input name=q placeholder=\"Search the web\" required autocomplete=off>\
+         <button>Search</button></form><div class=tiles>{tiles}</div></div>\
+         <a class=corner href=\"kev://settings\" title=Settings>{gear}</a>\
+         <script>const h=new Date().getHours();\
+         g.textContent=h<12?'Good morning':h<17?'Good afternoon':'Good evening'</script>"
+    );
+    shell("New tab", settings, &body)
+}
+
+fn history(store: &Store, settings: &Settings) -> String {
+    let mut rows: String = store
+        .history()
+        .iter()
+        .take(500)
+        .map(|page| {
+            let url = escape(&page.url);
+            let title = if page.title.is_empty() {
+                url.clone()
+            } else {
+                escape(&page.title)
+            };
+            format!("<a class=row href=\"{url}\"><div>{title}<small>{url}</small></div></a>")
+        })
+        .collect();
+    if rows.is_empty() {
+        rows = "<div class=row>No history yet.</div>".into();
+    }
+    let body = format!("<main><h1>History</h1><div class=card>{rows}</div></main>");
+    shell("History", settings, &body)
+}
+
+fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
+    let link = |key: &str, value: &str| format!("kev://set?token={token}&key={key}&value={value}");
+    let row = |title: &str, hint: &str, control: String| {
+        format!("<div class=row><div>{title}<small>{hint}</small></div>{control}</div>")
+    };
+    let switch = |key: &str, on: bool| {
+        let (class, next) = if on {
+            ("switch on", "off")
+        } else {
+            ("switch", "on")
+        };
+        format!("<a class=\"{class}\" href=\"{}\"></a>", link(key, next))
+    };
+    let engines: String = SEARCH_ENGINES
+        .iter()
+        .map(|(id, name, _)| {
+            let on = if *id == settings.search { " on" } else { "" };
+            format!(
+                "<a class=\"chip{on}\" href=\"{}\">{name}</a>",
+                link("search", id)
+            )
+        })
+        .collect();
+    let colors: String = ACCENTS
+        .iter()
+        .map(|a| {
+            let on = if a.id == settings.accent { " on" } else { "" };
+            format!(
+                "<a class=\"chip dot{on}\" style=\"background:{}\" title={} href=\"{}\"></a>",
+                a.primary,
+                a.id,
+                link("accent", a.id)
+            )
+        })
+        .collect();
+    let clear = |value: &str| format!("<a class=chip href=\"{}\">Clear</a>", link("clear", value));
+    let body = format!(
+        "<main><h1>Settings</h1>\
+         <h2>Search</h2><div class=card>{}</div>\
+         <h2>Appearance</h2><div class=card>{}{}</div>\
+         <h2>On startup</h2><div class=card>{}</div>\
+         <h2>Privacy</h2><div class=card>{}{}{}</div></main>",
+        row(
+            "Search engine",
+            "Used by the address bar",
+            format!("<div class=chips>{engines}</div>")
+        ),
+        row(
+            "Accent color",
+            "Toolbar and built-in pages",
+            format!("<div class=chips>{colors}</div>")
+        ),
+        row(
+            "Bookmarks bar",
+            "Show it under the address bar",
+            switch("bookmarks_bar", settings.bookmarks_bar)
+        ),
+        row(
+            "Restore tabs",
+            "Open the tabs from last time",
+            switch("restore_tabs", settings.restore_tabs)
+        ),
+        row("Ad blocker", note, switch("adblock", settings.adblock)),
+        row(
+            "Browsing history",
+            "Removes the list of visited pages",
+            clear("history")
+        ),
+        row(
+            "Cookies and site data",
+            "Signs you out of websites",
+            clear("data")
+        ),
+    );
+    shell("Settings", settings, &body)
+}

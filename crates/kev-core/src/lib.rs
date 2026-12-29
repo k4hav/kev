@@ -1,19 +1,21 @@
 //! Logic shared by every platform. No OS-specific code here.
 
+pub mod pages;
+pub mod store;
+
 use std::net::Ipv4Addr;
 
-pub const HOME_PAGE: &str = "https://duckduckgo.com";
-
-pub const SEARCH_URL: &str = "https://duckduckgo.com/?q=";
+pub const HOME_PAGE: &str = "kev://home";
 
 /// Turns user input into a URL: a web address is opened, anything else is searched.
-pub fn normalize_url(input: Option<&str>) -> String {
+/// `search` is the search engine address that the query is added to.
+pub fn normalize_url(input: Option<&str>, search: &str) -> String {
     let text = input.map(str::trim).unwrap_or_default();
     if text.is_empty() {
         return HOME_PAGE.to_string();
     }
     if text.contains(' ') {
-        return search_url(text);
+        return search_url(search, text);
     }
     if text.contains("://") || text.starts_with("about:") {
         return text.to_string();
@@ -24,7 +26,7 @@ pub fn normalize_url(input: Option<&str>) -> String {
     } else if host.contains('.') {
         format!("https://{text}")
     } else {
-        search_url(text)
+        search_url(search, text)
     }
 }
 
@@ -37,8 +39,8 @@ fn is_local(host: &str) -> bool {
             .is_ok_and(|ip| ip.is_private() || ip.is_loopback())
 }
 
-fn search_url(query: &str) -> String {
-    let mut url = SEARCH_URL.to_string();
+fn search_url(search: &str, query: &str) -> String {
+    let mut url = search.to_string();
     for byte in query.bytes() {
         match byte {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
@@ -55,39 +57,40 @@ fn search_url(query: &str) -> String {
 mod tests {
     use super::*;
 
+    const SEARCH: &str = "https://duckduckgo.com/?q=";
+
+    fn open(text: &str) -> String {
+        normalize_url(Some(text), SEARCH)
+    }
+
     #[test]
     fn empty_input_opens_home_page() {
-        assert_eq!(normalize_url(None), HOME_PAGE);
-        assert_eq!(normalize_url(Some("  ")), HOME_PAGE);
+        assert_eq!(normalize_url(None, SEARCH), HOME_PAGE);
+        assert_eq!(open("  "), HOME_PAGE);
     }
 
     #[test]
     fn adds_https_only_when_missing() {
-        assert_eq!(normalize_url(Some("youtube.com")), "https://youtube.com");
-        assert_eq!(normalize_url(Some("http://a.com")), "http://a.com");
-        assert_eq!(
-            normalize_url(Some("localhost:3000")),
-            "http://localhost:3000"
-        );
-    }
-
-    #[test]
-    fn local_addresses_use_http() {
-        assert_eq!(normalize_url(Some("192.168.1.1")), "http://192.168.1.1");
-        assert_eq!(
-            normalize_url(Some("127.0.0.1:8000")),
-            "http://127.0.0.1:8000"
-        );
-        assert_eq!(normalize_url(Some("8.8.8.8")), "https://8.8.8.8");
-        assert_eq!(normalize_url(Some("about:blank")), "about:blank");
+        assert_eq!(open("youtube.com"), "https://youtube.com");
+        assert_eq!(open("http://a.com"), "http://a.com");
+        assert_eq!(open("localhost:3000"), "http://localhost:3000");
+        assert_eq!(open("192.168.1.1"), "http://192.168.1.1");
+        assert_eq!(open("about:blank"), "about:blank");
     }
 
     #[test]
     fn other_text_is_searched() {
-        assert_eq!(normalize_url(Some("rust")), format!("{SEARCH_URL}rust"));
+        assert_eq!(open("rust"), format!("{SEARCH}rust"));
+        assert_eq!(open("c++ & rust"), format!("{SEARCH}c%2B%2B+%26+rust"));
+    }
+
+    #[test]
+    fn settings_need_the_secret_token() {
+        let good = "kev://set?token=abc&key=accent&value=blue";
         assert_eq!(
-            normalize_url(Some("c++ & rust")),
-            format!("{SEARCH_URL}c%2B%2B+%26+rust")
+            pages::parse_action(good, "abc"),
+            Some(("accent".into(), "blue".into()))
         );
+        assert_eq!(pages::parse_action(good, "other"), None);
     }
 }

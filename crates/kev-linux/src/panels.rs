@@ -1,7 +1,8 @@
-//! Toolbar actions: address bar, bookmarks, ad blocker panel and menu.
+//! Toolbar actions: address bar, ad blocker panel and menu.
 
-use crate::{pages, store, tabs::Ui};
+use crate::{tabs::Ui, widgets::*};
 use gtk::{glib, pango, prelude::*};
+use kev_core::{HOME_PAGE, store::host_of};
 use webkit2gtk::WebViewExt;
 
 pub fn connect(ui: &Ui) {
@@ -28,21 +29,10 @@ pub fn connect(ui: &Ui) {
         }
     });
     let u = ui.clone();
-    ui.home.connect_clicked(move |_| u.load(pages::NEW_TAB));
+    ui.home.connect_clicked(move |_| u.load(HOME_PAGE));
 
     address_bar(ui);
-
-    let u = ui.clone();
-    ui.star.connect_clicked(move |_| {
-        let Some(view) = u.current() else { return };
-        let uri = view.uri().unwrap_or_default();
-        if uri.starts_with("http") {
-            store::toggle_bookmark(&uri, &view.title().unwrap_or_default());
-            show_bookmarks(&u);
-            u.sync_buttons();
-        }
-    });
-    show_bookmarks(ui);
+    ui.show_bookmarks();
 
     let u = ui.clone();
     ui.shield.connect_clicked(move |_| shield_panel(&u));
@@ -54,7 +44,14 @@ pub fn connect(ui: &Ui) {
 fn address_bar(ui: &Ui) {
     let u = ui.clone();
     ui.address.connect_activate(move |entry| {
-        u.load(&kev_core::normalize_url(Some(&entry.text())));
+        let search = u.store.settings().search_url();
+        u.load(&kev_core::normalize_url(Some(&entry.text()), search));
+    });
+    let u = ui.clone();
+    ui.address.connect_icon_release(move |_, position, _| {
+        if position == gtk::EntryIconPosition::Secondary {
+            u.toggle_bookmark();
+        }
     });
 
     let model = gtk::ListStore::new(&[glib::Type::STRING, glib::Type::STRING]);
@@ -82,10 +79,11 @@ fn address_bar(ui: &Ui) {
     ui.address.set_completion(Some(&completion));
 
     // Refill the suggestions each time the address bar gets the cursor
+    let store = ui.store.clone();
     ui.address.connect_focus_in_event(move |_, _| {
         model.clear();
         let mut seen = std::collections::HashSet::new();
-        for page in store::bookmarks().into_iter().chain(store::history()) {
+        for page in store.bookmarks().into_iter().chain(store.history()) {
             if seen.insert(page.url.clone()) {
                 let text = format!("{}  —  {}", page.title, page.url);
                 model.insert_with_values(None, &[(0, &page.url), (1, &text)]);
@@ -95,37 +93,11 @@ fn address_bar(ui: &Ui) {
     });
 }
 
-fn show_bookmarks(ui: &Ui) {
-    for child in ui.bookmarks.children() {
-        ui.bookmarks.remove(&child);
-    }
-    let saved = store::bookmarks();
-    for page in saved.iter().take(10) {
-        let name = if page.title.is_empty() {
-            &page.url
-        } else {
-            &page.title
-        };
-        let label = gtk::Label::new(Some(name));
-        label.set_ellipsize(pango::EllipsizeMode::End);
-        label.set_max_width_chars(18);
-        let button = gtk::Button::new();
-        button.add(&label);
-        button.set_tooltip_text(Some(&page.url));
-        button.set_focus_on_click(false);
-        let (u, url) = (ui.clone(), page.url.clone());
-        button.connect_clicked(move |_| u.load(&url));
-        ui.bookmarks.pack_start(&button, false, false, 0);
-    }
-    ui.bookmarks.show_all();
-    ui.bookmarks.set_visible(!saved.is_empty());
-}
-
 fn popover(anchor: &gtk::Button) -> (gtk::Popover, gtk::Box) {
     let popover = gtk::Popover::new(Some(anchor));
     popover.set_position(gtk::PositionType::Bottom);
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    content.set_border_width(8);
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    content.set_border_width(6);
     popover.add(&content);
     // Popovers are created on each click, so free them when they close
     popover.connect_closed(|popover| {
@@ -156,20 +128,21 @@ fn switch_row(text: &str, active: bool) -> (gtk::Box, gtk::Switch) {
 /// The shield button: turn blocking off for one site or everywhere.
 fn shield_panel(ui: &Ui) {
     let Some(view) = ui.current() else { return };
-    let host = store::host_of(&view.uri().unwrap_or_default()).to_string();
+    let host = host_of(&view.uri().unwrap_or_default()).to_string();
     let (panel, content) = popover(&ui.shield);
+    let on = ui.store.settings().adblock;
 
     let name = if host.is_empty() { "Ad blocker" } else { &host };
-    content.pack_start(&label(name, "kev-heading"), false, false, 0);
-    let (all_line, all) = switch_row("Block ads and trackers", store::blocker_on());
-    let (site_line, site) = switch_row("Block on this site", !store::site_allowed(&host));
+    content.pack_start(&label(name, "kev-heading"), false, false, 4);
+    let (all_line, all) = switch_row("Block ads and trackers", on);
+    let (site_line, site) = switch_row("Block on this site", !ui.store.site_allowed(&host));
     if !host.is_empty() {
-        site.set_sensitive(store::blocker_on());
-        content.pack_start(&site_line, false, false, 0);
+        site.set_sensitive(on);
+        content.pack_start(&site_line, false, false, 4);
     }
-    content.pack_start(&all_line, false, false, 0);
+    content.pack_start(&all_line, false, false, 4);
     let status = label(&ui.blocker.status(), "kev-dim");
-    content.pack_start(&status, false, false, 0);
+    content.pack_start(&status, false, false, 4);
     let update = gtk::Button::with_label("Update filter lists");
     content.pack_start(&update, false, false, 0);
 
@@ -180,13 +153,15 @@ fn shield_panel(ui: &Ui) {
         v.reload();
     };
     let (site_switch, reload, site_host) = (site.clone(), changed.clone(), host.clone());
+    let store = ui.store.clone();
     all.connect_active_notify(move |toggle| {
-        store::set_blocker_on(toggle.is_active());
+        store.set("adblock", if toggle.is_active() { "on" } else { "off" });
         site_switch.set_sensitive(toggle.is_active() && !site_host.is_empty());
         reload();
     });
+    let store = ui.store.clone();
     site.connect_active_notify(move |toggle| {
-        store::set_site_allowed(&host, !toggle.is_active());
+        store.set_site_allowed(&host, !toggle.is_active());
         changed();
     });
     let blocker = ui.blocker.clone();
@@ -201,9 +176,13 @@ fn shield_panel(ui: &Ui) {
 
 fn menu_panel(ui: &Ui) {
     let (panel, content) = popover(&ui.menu);
-    let item = |text: &str, action: fn(&Ui)| {
+    let item = |icon: &str, text: &str, keys: &str, action: fn(&Ui)| {
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+        line.pack_start(&image(icon, DIM, 18), false, false, 0);
+        line.pack_start(&label(text, "kev-body"), true, true, 0);
+        line.pack_end(&label(keys, "kev-dim"), false, false, 12);
         let button = gtk::Button::new();
-        button.add(&label(text, "kev-body"));
+        button.add(&line);
         let (u, menu) = (ui.clone(), panel.clone());
         button.connect_clicked(move |_| {
             menu.popdown();
@@ -211,16 +190,26 @@ fn menu_panel(ui: &Ui) {
         });
         content.pack_start(&button, false, false, 0);
     };
-    item("New tab    Ctrl+T", Ui::new_tab);
-    item("Reopen closed tab    Ctrl+Shift+T", Ui::reopen_tab);
-    item("History    Ctrl+H", |u| u.load(pages::HISTORY));
-    item("Find in page    Ctrl+F", Ui::show_find);
-    item("Zoom in    Ctrl++", |u| u.zoom(0.1));
-    item("Zoom out    Ctrl+-", |u| u.zoom(-0.1));
-    item("Actual size    Ctrl+0", Ui::reset_zoom);
-    item("Clear history", |u| {
-        store::clear_history();
-        u.load(pages::HISTORY);
+    let line = || {
+        let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+        content.pack_start(&separator, false, false, 0);
+    };
+    item("add", "New tab", "Ctrl+T", Ui::new_tab);
+    item(
+        "reload",
+        "Reopen closed tab",
+        "Ctrl+Shift+T",
+        Ui::reopen_tab,
+    );
+    line();
+    item("history", "History", "Ctrl+H", |u| u.load("kev://history"));
+    item("search", "Find in page", "Ctrl+F", Ui::show_find);
+    item("add", "Zoom in", "Ctrl +", |u| u.zoom(0.1));
+    item("minus", "Zoom out", "Ctrl -", |u| u.zoom(-0.1));
+    item("globe", "Actual size", "Ctrl 0", Ui::reset_zoom);
+    line();
+    item("settings", "Settings", "Ctrl ,", |u| {
+        u.load("kev://settings")
     });
     content.show_all();
     panel.popup();

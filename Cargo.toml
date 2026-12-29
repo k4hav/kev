@@ -13,3 +13,4 @@ kev-core = { path = "crates/kev-core" }
 kev-linux = { path = "crates/kev-linux" }
 kev-windows = { path = "crates/kev-windows" }
 kev-macos = { path = "crates/kev-macos" }
+kev-desktop = { path = "crates/kev-desktop" }

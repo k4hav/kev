@@ -1,0 +1,91 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; background: #141218; color: #e6e0e9; user-select: none;
+         font: 13px system-ui, sans-serif; }
+  .row { display: flex; align-items: center; gap: 4px; padding: 0 10px; background: #211f26; }
+  #tabs { height: 40px; align-items: flex-end; background: #141218; }
+  #bar { height: 48px; }
+  #marks { height: 32px; overflow: hidden; }
+  .tab { display: flex; align-items: center; gap: 6px; width: 210px; min-width: 60px; height: 32px;
+         padding: 0 6px 0 14px; border-radius: 16px 16px 0 0; color: #cac4d0; }
+  .tab.on { background: #211f26; color: #e6e0e9; }
+  .tab span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  button { border: 0; background: none; color: inherit; border-radius: 999px; font: inherit;
+           display: grid; place-items: center; width: 36px; height: 36px; flex: none; padding: 0; }
+  button:hover { background: #ffffff14; }
+  .tab button { width: 22px; height: 22px; }
+  .tab button svg { width: 14px; height: 14px; }
+  #add { width: 30px; height: 30px; margin: 0 4px 2px; }
+  svg { width: 20px; height: 20px; }
+  #box { flex: 1; display: flex; align-items: center; height: 36px; margin: 0 6px; padding-left: 16px;
+         background: #2b2930; border: 2px solid transparent; border-radius: 999px; }
+  #box:focus-within { border-color: var(--p); background: #141218; }
+  input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+  #star { width: 32px; height: 32px; }
+  .on-accent { color: var(--p); }
+  #marks button { width: auto; height: 26px; padding: 0 12px; display: block; max-width: 160px;
+                  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #cac4d0; }
+</style>
+<div class="row" id="tabs"></div>
+<div class="row" id="bar">
+  <button data-cmd="back" title="Back"></button>
+  <button data-cmd="forward" title="Forward"></button>
+  <button data-cmd="reload" title="Reload"></button>
+  <button data-cmd="home" title="Home"></button>
+  <div id="box"><input id="address" placeholder="Search or enter address" spellcheck="false">
+    <button id="star" data-cmd="bookmark" title="Bookmark this page"></button></div>
+  <button id="shield" data-cmd="shield" title="Ad blocker for this site"></button>
+  <button data-cmd="history" title="History"></button>
+  <button data-cmd="settings" title="Settings"></button>
+</div>
+<div class="row" id="marks"></div>
+<script>
+  const ICONS = __ICONS__;
+  const send = (cmd, arg) => window.ipc.postMessage(JSON.stringify({ cmd, arg: String(arg ?? '') }));
+  const address = document.getElementById('address');
+  const names = { back: 'back', forward: 'forward', reload: 'reload', home: 'home',
+                  history: 'history', settings: 'settings' };
+  for (const button of document.querySelectorAll('#bar button')) {
+    button.innerHTML = ICONS[names[button.dataset.cmd]] || '';
+    button.onclick = () => send(button.dataset.cmd);
+  }
+  address.onkeydown = e => { if (e.key === 'Enter') { send('go', address.value); address.blur(); } };
+  address.onfocus = () => setTimeout(() => address.select());
+
+  function element(tag, props) { return Object.assign(document.createElement(tag), props); }
+
+  // Titles come from web pages, so they are only ever set as text
+  function render(state) {
+    document.documentElement.style.setProperty('--p', state.accent);
+    const tabs = document.getElementById('tabs');
+    tabs.replaceChildren(...state.tabs.map(tab => {
+      const box = element('div', { className: tab.active ? 'tab on' : 'tab', title: tab.title });
+      const close = element('button', { innerHTML: ICONS.close });
+      close.onclick = e => { e.stopPropagation(); send('close', tab.id); };
+      box.onclick = () => send('select', tab.id);
+      box.append(element('span', { textContent: tab.title || 'New tab' }), close);
+      return box;
+    }));
+    const add = element('button', { id: 'add', innerHTML: ICONS.add, title: 'New tab' });
+    add.onclick = () => send('new');
+    tabs.append(add);
+
+    if (document.activeElement !== address) address.value = state.url;
+    const star = document.getElementById('star');
+    star.innerHTML = state.bookmarked ? ICONS['star-filled'] : ICONS.star;
+    star.className = state.bookmarked ? 'on-accent' : '';
+    const shield = document.getElementById('shield');
+    shield.innerHTML = state.blocking ? ICONS.shield : ICONS['shield-off'];
+    shield.className = state.blocking ? 'on-accent' : '';
+
+    document.getElementById('marks').replaceChildren(...state.bookmarks.map(page => {
+      const button = element('button', { textContent: page.title || page.url, title: page.url });
+      button.onclick = () => send('go', page.url);
+      return button;
+    }));
+  }
+  function focusAddress() { address.focus(); }
+  send('ready');
+</script>

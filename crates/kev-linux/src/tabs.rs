@@ -1,7 +1,8 @@
 //! The window layout and everything that happens to tabs.
 
-use crate::{adblock::Blocker, pages, store, widgets::*};
-use gtk::{glib, pango, prelude::*};
+use crate::{adblock::Blocker, theme, widgets::*};
+use gtk::{gdk, glib, pango, prelude::*};
+use kev_core::{HOME_PAGE, pages, store::Store};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -9,7 +10,8 @@ use std::{
 use webkit2gtk::{
     FindControllerExt, FindOptions, LoadEvent, NavigationPolicyDecision,
     NavigationPolicyDecisionExt, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
-    ResponsePolicyDecisionExt, URIRequestExt, UserContentManager, WebViewExt,
+    ResponsePolicyDecisionExt, URIRequestExt, UserContentManager, WebContextExt, WebViewExt,
+    WebsiteDataManagerExtManual, WebsiteDataTypes,
 };
 
 const CLOSED_LIMIT: usize = 20;
@@ -34,13 +36,14 @@ pub struct Ui {
     pub reload: gtk::Button,
     pub home: gtk::Button,
     pub address: gtk::Entry,
-    pub star: gtk::Button,
     pub shield: gtk::Button,
     pub menu: gtk::Button,
     pub bookmarks: gtk::Box,
     pub find_bar: gtk::Box,
     pub find_entry: gtk::Entry,
     pub blocker: Blocker,
+    pub store: Store,
+    pub token: Rc<str>,
     list: Rc<RefCell<Vec<Tab>>>,
     active: Rc<Cell<usize>>,
     closed: Rc<RefCell<Vec<String>>>,
@@ -48,7 +51,7 @@ pub struct Ui {
 
 impl Ui {
     /// Builds the rows: tabs, address bar, bookmarks, pages, find bar.
-    pub fn new(root: &gtk::Box, window: gtk::Window) -> Self {
+    pub fn new(root: &gtk::Box, window: gtk::Window, store: Store) -> Self {
         let strip = row(0, "kev-tabs");
         let tab_bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
@@ -56,25 +59,24 @@ impl Ui {
         scroll.set_propagate_natural_width(true);
         scroll.add(&tab_bar);
         // The + button comes right after the last tab
-        let add = icon_button("list-add-symbolic", "New tab (Ctrl+T)");
+        let add = icon_button("add", "New tab (Ctrl+T)");
         strip.pack_start(&scroll, false, true, 0);
         strip.pack_start(&add, false, false, 0);
 
         let toolbar = row(4, "kev-toolbar");
-        let back = icon_button("go-previous-symbolic", "Back (Alt+Left)");
-        let forward = icon_button("go-next-symbolic", "Forward (Alt+Right)");
-        let reload = icon_button("view-refresh-symbolic", "Reload (Ctrl+R)");
-        let home = icon_button("go-home-symbolic", "Home (Alt+Home)");
+        let back = icon_button("back", "Back (Alt+Left)");
+        let forward = icon_button("forward", "Forward (Alt+Right)");
+        let reload = icon_button("reload", "Reload (Ctrl+R)");
+        let home = icon_button("home", "Home (Alt+Home)");
         let address = gtk::Entry::new();
         address.set_placeholder_text(Some("Search or enter address"));
-        let star = icon_button("non-starred-symbolic", "Bookmark this page (Ctrl+D)");
-        let shield = icon_button("security-high-symbolic", "Ad blocker");
-        let menu = icon_button("open-menu-symbolic", "Menu");
+        let shield = icon_button("shield", "Ad blocker");
+        let menu = icon_button("menu", "Menu");
         for button in [&back, &forward, &reload, &home] {
             toolbar.pack_start(button, false, false, 0);
         }
         toolbar.pack_start(&address, true, true, 6);
-        for button in [&star, &shield, &menu] {
+        for button in [&shield, &menu] {
             toolbar.pack_start(button, false, false, 0);
         }
 
@@ -85,9 +87,9 @@ impl Ui {
         let find_entry = gtk::Entry::new();
         find_entry.set_placeholder_text(Some("Find in page"));
         find_entry.set_width_chars(32);
-        let previous = icon_button("go-up-symbolic", "Previous match");
-        let next = icon_button("go-down-symbolic", "Next match (Enter)");
-        let done = icon_button("window-close-symbolic", "Close (Esc)");
+        let previous = icon_button("up", "Previous match");
+        let next = icon_button("down", "Next match (Enter)");
+        let done = icon_button("close", "Close (Esc)");
         find_bar.pack_end(&done, false, false, 0);
         find_bar.pack_end(&next, false, false, 0);
         find_bar.pack_end(&previous, false, false, 0);
@@ -113,13 +115,14 @@ impl Ui {
             reload,
             home,
             address,
-            star,
             shield,
             menu,
             bookmarks,
             find_bar,
             find_entry,
             blocker: Blocker::default(),
+            store,
+            token: pages::token().into(),
             list: Rc::default(),
             active: Rc::default(),
             closed: Rc::default(),
@@ -157,25 +160,19 @@ impl Ui {
         let Some(view) = self.current() else { return };
         let uri = view.uri().unwrap_or_default();
         self.address
-            .set_text(if uri == pages::NEW_TAB { "" } else { &uri });
+            .set_text(if uri.starts_with(HOME_PAGE) { "" } else { &uri });
         self.sync_buttons();
     }
 
     pub fn sync_buttons(&self) {
         let Some(view) = self.current() else { return };
         let uri = view.uri().unwrap_or_default();
+        let accent = self.store.settings().colors();
         self.back.set_sensitive(view.can_go_back());
         self.forward.set_sensitive(view.can_go_forward());
 
         let loading = view.is_loading();
-        set_icon(
-            &self.reload,
-            if loading {
-                "process-stop-symbolic"
-            } else {
-                "view-refresh-symbolic"
-            },
-        );
+        set_icon(&self.reload, if loading { "close" } else { "reload" }, TEXT);
         let progress = if loading {
             view.estimated_load_progress()
         } else {
@@ -183,41 +180,129 @@ impl Ui {
         };
         self.address.set_progress_fraction(progress);
 
-        let saved = store::is_bookmarked(&uri);
-        set_icon(
-            &self.star,
-            if saved {
-                "starred-symbolic"
-            } else {
-                "non-starred-symbolic"
-            },
-        );
-        set_class(&self.star, "kev-active", saved);
-        self.star.set_sensitive(uri.starts_with("http"));
+        // Left side of the address bar: lock for HTTPS, otherwise search or globe
+        let kind = if uri.starts_with("https://") {
+            "lock"
+        } else if uri.starts_with("http://") {
+            "globe"
+        } else {
+            "search"
+        };
+        self.set_entry_icon(gtk::EntryIconPosition::Primary, kind, DIM);
 
-        let host = store::host_of(&uri);
-        let blocking = store::blocker_on() && !store::site_allowed(host);
-        set_icon(
-            &self.shield,
-            if blocking {
-                "security-high-symbolic"
+        // Right side: the bookmark star
+        if uri.starts_with("http") {
+            let saved = self.store.is_bookmarked(&uri);
+            let (name, color) = if saved {
+                ("star-filled", accent.primary)
             } else {
-                "security-low-symbolic"
-            },
-        );
-        set_class(&self.shield, "kev-active", blocking);
+                ("star", DIM)
+            };
+            self.set_entry_icon(gtk::EntryIconPosition::Secondary, name, color);
+            self.address.set_icon_tooltip_text(
+                gtk::EntryIconPosition::Secondary,
+                Some("Bookmark this page (Ctrl+D)"),
+            );
+        } else {
+            self.address
+                .set_icon_from_pixbuf(gtk::EntryIconPosition::Secondary, None);
+        }
+
+        let blocking = self.store.blocking(&uri);
+        let (name, color) = if blocking {
+            ("shield", accent.primary)
+        } else {
+            ("shield-off", DIM)
+        };
+        set_icon(&self.shield, name, color);
 
         let title = view.title().unwrap_or_default();
         self.window
             .set_title(if title.is_empty() { "kev" } else { &title });
     }
 
+    fn set_entry_icon(&self, position: gtk::EntryIconPosition, name: &str, color: &str) {
+        let icon = pixbuf(name, color, 18);
+        self.address.set_icon_from_pixbuf(position, icon.as_ref());
+    }
+
+    pub fn toggle_bookmark(&self) {
+        let Some(view) = self.current() else { return };
+        let title = view.title().unwrap_or_default();
+        self.store
+            .toggle_bookmark(&view.uri().unwrap_or_default(), &title);
+        self.show_bookmarks();
+        self.sync_buttons();
+    }
+
+    pub fn show_bookmarks(&self) {
+        for child in self.bookmarks.children() {
+            self.bookmarks.remove(&child);
+        }
+        let saved = self.store.bookmarks();
+        for page in saved.iter().take(10) {
+            let name = if page.title.is_empty() {
+                &page.url
+            } else {
+                &page.title
+            };
+            let label = gtk::Label::new(Some(name));
+            label.set_ellipsize(pango::EllipsizeMode::End);
+            label.set_max_width_chars(18);
+            let button = gtk::Button::new();
+            button.add(&label);
+            button.set_tooltip_text(Some(&page.url));
+            button.set_focus_on_click(false);
+            let (ui, url) = (self.clone(), page.url.clone());
+            button.connect_clicked(move |_| ui.load(&url));
+            self.bookmarks.pack_start(&button, false, false, 0);
+        }
+        self.bookmarks.show_all();
+        let wanted = self.store.settings().bookmarks_bar && !saved.is_empty();
+        self.bookmarks.set_visible(wanted);
+    }
+
+    pub fn save_session(&self) {
+        let urls: Vec<String> = self
+            .list
+            .borrow()
+            .iter()
+            .filter_map(|tab| tab.view.uri())
+            .map(String::from)
+            .collect();
+        self.store.save_session(&urls);
+    }
+
+    /// Runs a change made on the settings page.
+    fn change_setting(&self, key: &str, value: &str) {
+        let Some(view) = self.current() else { return };
+        match (key, value) {
+            ("clear", "history") => self.store.clear_history(),
+            ("clear", "data") => {
+                let manager = view.context().and_then(|c| c.website_data_manager());
+                if let Some(manager) = manager {
+                    manager.clear(
+                        WebsiteDataTypes::all(),
+                        glib::TimeSpan::from_seconds(0),
+                        None::<&gtk::gio::Cancellable>,
+                        |_| {},
+                    );
+                }
+            }
+            _ => self.store.set(key, value),
+        }
+        theme::apply(self.store.settings().colors());
+        self.show_bookmarks();
+        self.refresh_all_blocking();
+        view.reload();
+        self.sync_buttons();
+    }
+
     /// Applies the ad blocker settings for the site this tab shows.
     pub fn refresh_blocking(&self, view: &webkit2gtk::WebView) {
         if let Some(manager) = view.user_content_manager() {
             let uri = view.uri().unwrap_or_default();
-            let on = store::blocker_on() && !store::site_allowed(store::host_of(&uri));
-            self.blocker.apply(&manager, on);
+            self.blocker.apply(&manager, self.store.blocking(&uri));
         }
     }
 
@@ -240,10 +325,13 @@ impl Ui {
         title.set_width_chars(16);
         title.set_max_width_chars(16);
         title.set_xalign(0.0);
-        let close = gtk::Button::from_icon_name(Some("window-close-symbolic"), gtk::IconSize::Menu);
+        let close = gtk::Button::new();
+        close.set_image(Some(&image("close", DIM, 14)));
         close.set_tooltip_text(Some("Close tab (Ctrl+W)"));
         close.set_focus_on_click(false);
-        let body = row(6, "kev-tab");
+        let icon = image("globe", DIM, 16);
+        let body = row(8, "kev-tab");
+        body.pack_start(&icon, false, false, 0);
         body.pack_start(&title, true, true, 0);
         body.pack_start(&close, false, false, 0);
         let header = gtk::EventBox::new();
@@ -262,6 +350,10 @@ impl Ui {
         let (ui, closing) = (self.clone(), page.clone());
         close.connect_clicked(move |_| ui.close_tab(&closing));
 
+        view.connect_favicon_notify(move |view| match favicon(view) {
+            Some(picture) => set_picture(&icon, &picture, 16),
+            None => icon.set_from_surface(image("globe", DIM, 16).surface().as_ref()),
+        });
         self.connect_view(view, title);
 
         page.show_all();
@@ -306,7 +398,9 @@ impl Ui {
                 LoadEvent::Started | LoadEvent::Redirected => ui.refresh_blocking(view),
                 LoadEvent::Finished => {
                     let title = view.title().unwrap_or_default();
-                    store::add_history(&view.uri().unwrap_or_default(), &title);
+                    let uri = view.uri().unwrap_or_default();
+                    ui.store.add_history(&uri, &title);
+                    ui.save_session();
                 }
                 _ => {}
             }
@@ -334,7 +428,7 @@ impl Ui {
 
         // Ctrl+click and middle click open a background tab; unknown file types are downloaded
         let ui = self.clone();
-        view.connect_decide_policy(move |_, decision, kind| {
+        view.connect_decide_policy(move |view, decision, kind| {
             if kind == PolicyDecisionType::NavigationAction {
                 let Some(navigation) = decision.downcast_ref::<NavigationPolicyDecision>() else {
                     return false;
@@ -342,6 +436,18 @@ impl Ui {
                 let Some(action) = navigation.navigation_action() else {
                     return false;
                 };
+                // Settings links work only on our own settings page, with the secret token
+                let target = action.request().and_then(|request| request.uri());
+                if let Some(target) = target.filter(|t| t.starts_with("kev://set?")) {
+                    decision.ignore();
+                    let on_settings = view.uri().is_some_and(|u| u.starts_with("kev://settings"));
+                    if on_settings
+                        && let Some((key, value)) = pages::parse_action(&target, &ui.token)
+                    {
+                        ui.change_setting(&key, &value);
+                    }
+                    return true;
+                }
                 let ctrl = action.modifiers() & gtk::gdk::ModifierType::CONTROL_MASK.bits() != 0;
                 let button = action.mouse_button();
                 if (button == 2 || (button == 1 && ctrl))
@@ -378,8 +484,11 @@ impl Ui {
     fn set_chrome_visible(&self, visible: bool) {
         self.strip.set_visible(visible);
         self.toolbar.set_visible(visible);
-        self.bookmarks
-            .set_visible(visible && !store::bookmarks().is_empty());
+        if visible {
+            self.show_bookmarks();
+        } else {
+            self.bookmarks.hide();
+        }
         self.find_bar.set_visible(false);
     }
 
@@ -440,7 +549,7 @@ impl Ui {
     }
 
     pub fn new_tab(&self) {
-        self.open(pages::NEW_TAB, true);
+        self.open(HOME_PAGE, true);
         self.address.grab_focus();
     }
 
@@ -468,6 +577,7 @@ impl Ui {
             return;
         };
         if self.list.borrow().len() == 1 {
+            self.save_session();
             self.window.close();
             return;
         }
@@ -481,6 +591,7 @@ impl Ui {
         }
         self.tab_bar.remove(&tab.header);
         self.stack.remove(&tab.page);
+        self.save_session();
         // SAFETY: the tab is gone and nothing uses this widget again.
         // Destroying it frees the page's web process.
         unsafe { tab.view.destroy() };
@@ -497,8 +608,9 @@ impl Ui {
     /// Loads an address in the current tab.
     pub fn load(&self, url: &str) {
         if let Some(view) = self.current() {
-            view.load_uri(url);
+            // Focus first, so that the address bar is free to show the new address
             view.grab_focus();
+            view.load_uri(url);
         }
     }
 
@@ -550,4 +662,10 @@ impl Ui {
             }
         }
     }
+}
+
+/// The site's icon, if WebKit has one.
+fn favicon(view: &webkit2gtk::WebView) -> Option<gtk::gdk_pixbuf::Pixbuf> {
+    let surface = gtk::cairo::ImageSurface::try_from(view.favicon()?).ok()?;
+    gdk::pixbuf_get_from_surface(&surface, 0, 0, surface.width(), surface.height())
 }

@@ -2,36 +2,49 @@
 #![cfg(target_os = "linux")]
 
 mod adblock;
-mod pages;
 mod panels;
-mod store;
 mod tabs;
 mod theme;
 mod widgets;
 
-use gtk::{gdk, glib, prelude::*};
-use std::path::PathBuf;
-use tao::{platform::unix::WindowExtUnix, window::Window};
-use webkit2gtk::{
-    CookieManagerExt, CookiePersistentStorage, WebContext, WebContextExt, WebViewExt,
+use gtk::{gdk, gio, glib, prelude::*};
+use kev_core::{pages, store::Store};
+use std::{path::PathBuf, rc::Rc};
+use tao::{
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoop},
+    platform::unix::WindowExtUnix,
+    window::WindowBuilder,
 };
-use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
+use webkit2gtk::{
+    CookieManagerExt, CookiePersistentStorage, URISchemeRequestExt, WebContext, WebContextExt,
+    WebViewExt,
+};
+use wry::{WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
 use tabs::Ui;
 
-/// Builds the browser window inside the GTK box.
-pub fn attach(
-    builder: WebViewBuilder,
-    window: &Window,
-) -> Result<WebView, Box<dyn std::error::Error>> {
+const BLOCKER_NOTE: &str = "Blocks ads and trackers with EasyList and EasyPrivacy";
+
+/// Opens the browser window and runs until it is closed.
+pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    let event_loop = EventLoop::new();
+    let window = WindowBuilder::new()
+        .with_title("kev")
+        .with_inner_size(tao::dpi::LogicalSize::new(1200.0, 800.0))
+        .build(&event_loop)?;
     let vbox = window.default_vbox().ok_or("GTK box not found")?;
 
+    let store = Store::new(
+        glib::user_config_dir().join("kev"),
+        glib::user_data_dir().join("kev"),
+    );
+    theme::apply(store.settings().colors());
     // Native GTK widgets: lighter than an HTML toolbar, and web pages cannot touch them
-    theme::apply();
-    let ui = Ui::new(vbox, window.gtk_window().clone().upcast());
+    let ui = Ui::new(vbox, window.gtk_window().clone().upcast(), store);
 
     let first_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let webview = builder
+    let webview = WebViewBuilder::new()
         .with_download_started_handler(|_, path| {
             download_target(path);
             true
@@ -39,28 +52,45 @@ pub fn attach(
         .build_gtk(&first_page)?;
     let first = webview.webview();
     if let Some(context) = first.context() {
-        setup_context(&context);
+        setup_context(&context, &ui);
     }
-
-    // The page from the command line, or the new tab page
-    let start = match std::env::args().nth(1) {
-        Some(input) => kev_core::normalize_url(Some(&input)),
-        None => pages::NEW_TAB.to_string(),
-    };
-    first.stop_loading();
     ui.add_tab(&first_page, &first, true);
 
     panels::connect(&ui);
     shortcuts(&ui);
 
-    let blocker = ui.blocker.clone();
+    // The command line page, else last time's tabs, else the new tab page
+    let search = ui.store.settings().search_url();
+    let restore = ui.store.settings().restore_tabs;
+    let mut start: Vec<String> = match input {
+        Some(input) => vec![kev_core::normalize_url(Some(&input), search)],
+        None if restore => ui.store.session(),
+        None => Vec::new(),
+    };
+    if start.is_empty() {
+        start.push(kev_core::HOME_PAGE.to_string());
+    }
     let u = ui.clone();
-    blocker.start(move || {
+    ui.blocker.clone().start(move || {
         u.refresh_blocking(&first);
-        first.load_uri(&start);
+        first.load_uri(&start[0]);
+        for url in &start[1..] {
+            u.open(url, false);
+        }
     });
 
-    Ok(webview)
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        let _ = &webview; // keeps the first webview alive
+        if let Event::WindowEvent {
+            event: WindowEvent::CloseRequested,
+            ..
+        } = event
+        {
+            ui.save_session();
+            *control_flow = ControlFlow::Exit;
+        }
+    });
 }
 
 /// wry saves downloads to the XDG Downloads folder, for every tab. Without that
@@ -82,17 +112,27 @@ fn download_target(path: &mut PathBuf) {
     eprintln!("kev: saving to {}", path.display());
 }
 
-/// Settings shared by every tab: built-in pages and saved logins.
-fn setup_context(context: &WebContext) {
-    pages::register(context);
+/// Settings shared by every tab: built-in pages, saved logins and site icons.
+fn setup_context(context: &WebContext, ui: &Ui) {
+    let (store, token): (Store, Rc<str>) = (ui.store.clone(), ui.token.clone());
+    context.register_uri_scheme("kev", move |request| {
+        let url = request.uri().unwrap_or_default();
+        let html = pages::render(&url, &store, &token, BLOCKER_NOTE);
+        let length = html.len() as i64;
+        let bytes = glib::Bytes::from_owned(html.into_bytes());
+        let stream = gio::MemoryInputStream::from_bytes(&bytes);
+        request.finish(&stream, length, Some("text/html"));
+    });
 
-    let _ = std::fs::create_dir_all(store::data_dir());
+    let data = ui.store.data_dir();
+    let _ = std::fs::create_dir_all(data);
     if let (Some(cookies), Some(path)) = (
         context.cookie_manager(),
-        store::data_dir().join("cookies.sqlite").to_str(),
+        data.join("cookies.sqlite").to_str(),
     ) {
         cookies.set_persistent_storage(path, CookiePersistentStorage::Sqlite);
     }
+    context.set_favicon_database_directory(data.join("favicons").to_str());
 }
 
 fn shortcuts(ui: &Ui) {
@@ -110,15 +150,16 @@ fn shortcuts(ui: &Ui) {
             k::l | k::L if ctrl => u.address.grab_focus(),
             k::r | k::R if ctrl => u.reload.clicked(),
             k::F5 => u.reload.clicked(),
-            k::d | k::D if ctrl => u.star.clicked(),
+            k::d | k::D if ctrl => u.toggle_bookmark(),
             k::f | k::F if ctrl => u.show_find(),
-            k::h | k::H if ctrl => u.load(pages::HISTORY),
+            k::h | k::H if ctrl => u.load("kev://history"),
+            k::comma if ctrl => u.load("kev://settings"),
             k::plus | k::equal | k::KP_Add if ctrl => u.zoom(0.1),
             k::minus | k::KP_Subtract if ctrl => u.zoom(-0.1),
             k::_0 if ctrl => u.reset_zoom(),
             k::Left if alt => u.back.clicked(),
             k::Right if alt => u.forward.clicked(),
-            k::Home if alt => u.load(pages::NEW_TAB),
+            k::Home if alt => u.load(kev_core::HOME_PAGE),
             k::Escape if u.find_bar.is_visible() => u.hide_find(),
             _ => return glib::Propagation::Proceed,
         }

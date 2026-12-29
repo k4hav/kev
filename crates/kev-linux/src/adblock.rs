@@ -1,6 +1,5 @@
 //! Ad blocking: EasyList rules become WebKit content-blocking rules, plus a YouTube script.
 
-use crate::store;
 use adblock::lists::{FilterSet, ParseOptions};
 use gtk::{
     gio,
@@ -43,6 +42,10 @@ const BUILT_IN: &str = "||doubleclick.net^\n||googlesyndication.com^\n||googlead
 const RULES_PER_FILTER: usize = 140_000;
 
 const YOUTUBE_SCRIPT: &str = include_str!("youtube.js");
+
+fn data_dir() -> std::path::PathBuf {
+    glib::user_data_dir().join("kev")
+}
 
 type Filter = *mut ffi::WebKitUserContentFilter;
 
@@ -193,7 +196,7 @@ impl Blocker {
 
 /// Uses the system `curl`. Returns true if any list was replaced.
 fn download_lists(force: bool) -> bool {
-    let dir = store::data_dir().join("lists");
+    let dir = data_dir().join("lists");
     if std::fs::create_dir_all(&dir).is_err() {
         return false;
     }
@@ -236,7 +239,7 @@ fn is_recent(path: &Path) -> bool {
 }
 
 fn count_file() -> std::path::PathBuf {
-    store::data_dir().join("filter-count")
+    data_dir().join("filter-count")
 }
 
 fn filter_id(number: usize) -> CString {
@@ -247,7 +250,7 @@ fn filter_id(number: usize) -> CString {
 fn rules_json() -> Option<(Vec<String>, usize)> {
     let mut set = FilterSet::new(true);
     set.add_filter_list(BUILT_IN, ParseOptions::default());
-    let dir = store::data_dir();
+    let dir = data_dir();
     let downloaded = LISTS.iter().map(|(name, _)| dir.join("lists").join(name));
     // filters.txt holds the user's own rules
     for path in downloaded.chain([dir.join("filters.txt")]) {

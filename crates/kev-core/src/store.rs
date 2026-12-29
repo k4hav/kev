@@ -1,0 +1,257 @@
+//! Settings, bookmarks, history and open tabs, kept in small text files.
+
+use std::{fs, path::PathBuf};
+
+const HISTORY_LIMIT: usize = 2000;
+
+/// (id, name, address that the query is added to)
+pub const SEARCH_ENGINES: [(&str, &str, &str); 4] = [
+    ("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q="),
+    ("google", "Google", "https://www.google.com/search?q="),
+    ("brave", "Brave", "https://search.brave.com/search?q="),
+    ("bing", "Bing", "https://www.bing.com/search?q="),
+];
+
+/// Material 3 accent colors.
+#[derive(Clone, Copy)]
+pub struct Accent {
+    pub id: &'static str,
+    pub primary: &'static str,
+    pub on_primary: &'static str,
+    pub container: &'static str,
+}
+
+const fn accent(
+    id: &'static str,
+    primary: &'static str,
+    on_primary: &'static str,
+    container: &'static str,
+) -> Accent {
+    Accent {
+        id,
+        primary,
+        on_primary,
+        container,
+    }
+}
+
+pub const ACCENTS: [Accent; 5] = [
+    accent("purple", "#d0bcff", "#381e72", "#4f378b"),
+    accent("blue", "#a8c7fa", "#062e6f", "#0842a0"),
+    accent("green", "#9cd67d", "#0f3900", "#215106"),
+    accent("orange", "#ffb77c", "#4d2700", "#6d3900"),
+    accent("pink", "#ffb0c8", "#5e1133", "#7b2949"),
+];
+
+#[derive(Clone)]
+pub struct Settings {
+    pub search: String,
+    pub accent: String,
+    pub bookmarks_bar: bool,
+    pub restore_tabs: bool,
+    pub adblock: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            search: "duckduckgo".into(),
+            accent: "purple".into(),
+            bookmarks_bar: true,
+            restore_tabs: false,
+            adblock: true,
+        }
+    }
+}
+
+impl Settings {
+    pub fn search_url(&self) -> &'static str {
+        let found = SEARCH_ENGINES.iter().find(|(id, ..)| *id == self.search);
+        found.unwrap_or(&SEARCH_ENGINES[0]).2
+    }
+
+    pub fn colors(&self) -> Accent {
+        let found = ACCENTS.iter().find(|a| a.id == self.accent);
+        *found.unwrap_or(&ACCENTS[0])
+    }
+}
+
+#[derive(Clone)]
+pub struct Page {
+    pub url: String,
+    pub title: String,
+}
+
+/// The folders differ per OS, so each platform passes its own.
+#[derive(Clone)]
+pub struct Store {
+    config: PathBuf,
+    data: PathBuf,
+}
+
+impl Store {
+    pub fn new(config: PathBuf, data: PathBuf) -> Self {
+        Store { config, data }
+    }
+
+    pub fn data_dir(&self) -> &PathBuf {
+        &self.data
+    }
+
+    fn read(path: PathBuf) -> String {
+        fs::read_to_string(path).unwrap_or_default()
+    }
+
+    fn write(path: PathBuf, text: String) {
+        if let Some(dir) = path.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        if let Err(error) = fs::write(&path, text) {
+            eprintln!("kev: cannot save {}: {error}", path.display());
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        let mut settings = Settings::default();
+        for line in Self::read(self.config.join("settings.txt")).lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            match key {
+                "search" => settings.search = value.into(),
+                "accent" => settings.accent = value.into(),
+                "bookmarks_bar" => settings.bookmarks_bar = value == "on",
+                "restore_tabs" => settings.restore_tabs = value == "on",
+                "adblock" => settings.adblock = value == "on",
+                _ => {}
+            }
+        }
+        settings
+    }
+
+    /// Changes one setting. `key` is the name used in settings.txt.
+    pub fn set(&self, key: &str, value: &str) {
+        let path = self.config.join("settings.txt");
+        let mut text: String = Self::read(path.clone())
+            .lines()
+            .filter(|line| line.split_once('=').is_none_or(|(k, _)| k != key))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        text.push_str(&format!("{key}={value}\n"));
+        Self::write(path, text);
+    }
+
+    fn read_pages(path: PathBuf) -> Vec<Page> {
+        Self::read(path)
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .map(|(url, title)| Page {
+                url: url.into(),
+                title: title.into(),
+            })
+            .collect()
+    }
+
+    fn write_pages(path: PathBuf, pages: &[Page]) {
+        let clean = |text: &str| text.replace(['\t', '\n', '\r'], " ");
+        let text = pages
+            .iter()
+            .map(|p| format!("{}\t{}\n", clean(&p.url), clean(&p.title)))
+            .collect();
+        Self::write(path, text);
+    }
+
+    pub fn bookmarks(&self) -> Vec<Page> {
+        Self::read_pages(self.config.join("bookmarks.tsv"))
+    }
+
+    pub fn is_bookmarked(&self, url: &str) -> bool {
+        self.bookmarks().iter().any(|p| p.url == url)
+    }
+
+    pub fn toggle_bookmark(&self, url: &str, title: &str) {
+        if !url.starts_with("http") {
+            return;
+        }
+        let mut pages = self.bookmarks();
+        if pages.iter().any(|p| p.url == url) {
+            pages.retain(|p| p.url != url);
+        } else {
+            pages.push(Page {
+                url: url.into(),
+                title: title.into(),
+            });
+        }
+        Self::write_pages(self.config.join("bookmarks.tsv"), &pages);
+    }
+
+    /// Newest first.
+    pub fn history(&self) -> Vec<Page> {
+        Self::read_pages(self.data.join("history.tsv"))
+    }
+
+    pub fn add_history(&self, url: &str, title: &str) {
+        if !url.starts_with("http") {
+            return;
+        }
+        let mut pages = self.history();
+        pages.retain(|p| p.url != url);
+        pages.insert(
+            0,
+            Page {
+                url: url.into(),
+                title: title.into(),
+            },
+        );
+        pages.truncate(HISTORY_LIMIT);
+        Self::write_pages(self.data.join("history.tsv"), &pages);
+    }
+
+    pub fn clear_history(&self) {
+        Self::write_pages(self.data.join("history.tsv"), &[]);
+    }
+
+    /// The tabs that were open, for "restore tabs on startup".
+    pub fn session(&self) -> Vec<String> {
+        let text = Self::read(self.data.join("session.txt"));
+        text.lines().map(String::from).collect()
+    }
+
+    pub fn save_session(&self, urls: &[String]) {
+        let text = urls.iter().map(|u| format!("{u}\n")).collect();
+        Self::write(self.data.join("session.txt"), text);
+    }
+
+    /// Sites where the user allowed ads.
+    pub fn site_allowed(&self, host: &str) -> bool {
+        let text = Self::read(self.config.join("allowed.txt"));
+        text.lines().any(|line| line == host)
+    }
+
+    pub fn set_site_allowed(&self, host: &str, allowed: bool) {
+        let path = self.config.join("allowed.txt");
+        let text = Self::read(path.clone());
+        let mut hosts: Vec<&str> = text.lines().filter(|line| *line != host).collect();
+        if allowed {
+            hosts.push(host);
+        }
+        Self::write(path, hosts.iter().map(|h| format!("{h}\n")).collect());
+    }
+
+    /// Is the ad blocker on for this page?
+    pub fn blocking(&self, url: &str) -> bool {
+        self.settings().adblock && !self.site_allowed(host_of(url))
+    }
+}
+
+/// "https://www.example.com/page" -> "www.example.com". Empty for other addresses.
+pub fn host_of(url: &str) -> &str {
+    let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
+        return "";
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    authority.rsplit('@').next().unwrap_or_default()
+}

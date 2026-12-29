@@ -1,10 +1,11 @@
 //! macOS (WKWebView) code.
 #![cfg(target_os = "macos")]
 
-use tao::window::Window;
-use wry::{WebView, WebViewBuilder};
+use std::path::PathBuf;
 
-/// Attaches the webview directly to the window.
-pub fn attach(builder: WebViewBuilder, window: &Window) -> Result<WebView, Box<dyn std::error::Error>> {
-    Ok(builder.build(window)?)
+/// Opens the browser window. Data is kept in ~/Library/Application Support/kev.
+pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    let folder = PathBuf::from(home).join("Library/Application Support/kev");
+    kev_desktop::run(input, folder)
 }

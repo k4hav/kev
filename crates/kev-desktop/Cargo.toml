@@ -1,0 +1,10 @@
+[package]
+name = "kev-desktop"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+kev-core.workspace = true
+tao.workspace = true
+wry.workspace = true
+serde_json = "1"
