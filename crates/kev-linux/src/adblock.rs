@@ -11,6 +11,7 @@ use gtk::{
 };
 use std::{
     cell::{Cell, RefCell},
+    collections::HashSet,
     ffi::CString,
     os::unix::ffi::OsStringExt,
     path::Path,
@@ -38,14 +39,19 @@ const MAX_AGE: Duration = Duration::from_secs(4 * 24 * 60 * 60);
 const BUILT_IN: &str = "||doubleclick.net^\n||googlesyndication.com^\n||googleadservices.com^\n\
 ||adservice.google.com^\n||google-analytics.com^\n||adnxs.com^\n||taboola.com^\n||outbrain.com^\n";
 
+/// WebKit refuses a filter with more than 150,000 rules, so large lists are split.
+const RULES_PER_FILTER: usize = 140_000;
+
 const YOUTUBE_SCRIPT: &str = include_str!("youtube.js");
+
+type Filter = *mut ffi::WebKitUserContentFilter;
 
 #[derive(Clone, Default)]
 pub struct Blocker(Rc<State>);
 
 #[derive(Default)]
 struct State {
-    filter: Cell<Option<*mut ffi::WebKitUserContentFilter>>,
+    filters: RefCell<Vec<Filter>>,
     status: RefCell<String>,
     busy: Cell<bool>,
 }
@@ -62,7 +68,7 @@ impl Blocker {
         if !on {
             return;
         }
-        if let Some(filter) = self.0.filter.get() {
+        for &filter in self.0.filters.borrow().iter() {
             // SAFETY: the filter stays alive as long as this Blocker holds it.
             unsafe {
                 ffi::webkit_user_content_manager_add_filter(manager.to_glib_none().0, filter);
@@ -79,20 +85,38 @@ impl Blocker {
 
     /// Loads the rules saved by the last run (fast), then calls `ready` and checks for updates.
     pub fn start(&self, ready: impl FnOnce() + 'static) {
-        let blocker = self.clone();
-        let Some(store) = Store::open() else {
-            ready();
-            return;
-        };
-        store.load(move |filter| {
-            let missing = filter.is_none();
-            if let Some(filter) = filter {
-                blocker.set_filter(filter);
+        let count = std::fs::read_to_string(count_file())
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+            .unwrap_or(0);
+        self.load_from(count, Vec::new(), Box::new(ready));
+    }
+
+    /// Loads saved filters one after another until there are `count` of them.
+    fn load_from(&self, count: usize, mut loaded: Vec<Filter>, ready: Box<dyn FnOnce()>) {
+        let next = (loaded.len() < count).then(Store::open).flatten();
+        let Some(store) = next else {
+            if !loaded.is_empty() {
+                self.set_filters(loaded);
             }
             ready();
-            // A missing filter is rebuilt even if the lists are recent
-            let _ = missing;
-            blocker.update(false);
+            self.update(false);
+            return;
+        };
+        let blocker = self.clone();
+        store.load(filter_id(loaded.len()), move |filter| {
+            let count = match filter {
+                Some(filter) => {
+                    loaded.push(filter);
+                    count
+                }
+                // A part is missing: forget the rest, so that everything is rebuilt
+                None => {
+                    loaded.clear();
+                    0
+                }
+            };
+            blocker.load_from(count, loaded, ready);
         });
     }
 
@@ -104,7 +128,7 @@ impl Blocker {
         }
         self.set_status("Updating filter lists...");
         let (send, receive) = mpsc::channel();
-        let have_rules = self.0.filter.get().is_some();
+        let have_rules = !self.0.filters.borrow().is_empty();
         std::thread::spawn(move || {
             let changed = download_lists(force);
             let rules = (changed || force || !have_rules).then(rules_json);
@@ -115,7 +139,7 @@ impl Blocker {
         glib::timeout_add_local(Duration::from_millis(100), move || {
             match receive.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
-                Ok(Some(Some((json, count)))) => blocker.compile(json, count),
+                Ok(Some(Some((parts, count)))) => blocker.compile(parts, count, Vec::new()),
                 Ok(None) => blocker.finish("Filter lists are up to date"),
                 _ => blocker.finish("Could not build the rules"),
             }
@@ -123,16 +147,24 @@ impl Blocker {
         });
     }
 
-    fn compile(&self, json: String, count: usize) {
+    /// Compiles the parts one after another, then switches to the new set.
+    fn compile(&self, mut parts: Vec<String>, count: usize, mut saved: Vec<Filter>) {
+        if parts.is_empty() {
+            let _ = std::fs::write(count_file(), saved.len().to_string());
+            self.set_filters(saved);
+            self.finish(&format!("{count} blocking rules active"));
+            eprintln!("kev: ad blocker ready ({count} rules)");
+            return;
+        }
         let Some(store) = Store::open() else {
             return self.finish("Could not open the filter store");
         };
         let blocker = self.clone();
-        store.save(json, move |result| match result {
+        let json = parts.remove(0);
+        store.save(filter_id(saved.len()), json, move |result| match result {
             Ok(filter) => {
-                blocker.set_filter(filter);
-                blocker.finish(&format!("{count} blocking rules active"));
-                eprintln!("kev: ad blocker ready ({count} rules)");
+                saved.push(filter);
+                blocker.compile(parts, count, saved);
             }
             Err(error) => {
                 eprintln!("kev: ad blocker failed: {error}");
@@ -141,9 +173,9 @@ impl Blocker {
         });
     }
 
-    fn set_filter(&self, filter: *mut ffi::WebKitUserContentFilter) {
-        if let Some(old) = self.0.filter.replace(Some(filter)) {
-            // SAFETY: we own one reference to the old filter and drop it once.
+    fn set_filters(&self, filters: Vec<Filter>) {
+        for old in self.0.filters.replace(filters) {
+            // SAFETY: we own one reference to each old filter and drop it once.
             unsafe { ffi::webkit_user_content_filter_unref(old) };
         }
         self.set_status("Blocking rules active");
@@ -203,8 +235,16 @@ fn is_recent(path: &Path) -> bool {
     })
 }
 
-/// Converts all lists to WebKit's JSON format. Also returns the number of rules.
-fn rules_json() -> Option<(String, usize)> {
+fn count_file() -> std::path::PathBuf {
+    store::data_dir().join("filter-count")
+}
+
+fn filter_id(number: usize) -> CString {
+    CString::new(format!("kev-{number}")).expect("the name has no zero byte")
+}
+
+/// Converts all lists to WebKit's JSON format, split into parts. Also returns the rule count.
+fn rules_json() -> Option<(Vec<String>, usize)> {
     let mut set = FilterSet::new(true);
     set.add_filter_list(BUILT_IN, ParseOptions::default());
     let dir = store::data_dir();
@@ -216,7 +256,37 @@ fn rules_json() -> Option<(String, usize)> {
         }
     }
     let (rules, _) = set.into_content_blocking().ok()?;
-    Some((serde_json::to_string(&rules).ok()?, rules.len()))
+
+    // An exception rule only works inside its own filter, so every part gets all of them
+    let mut seen = HashSet::new();
+    let (mut blocks, mut exceptions) = (Vec::new(), Vec::new());
+    for rule in rules {
+        let rule = serde_json::to_value(rule).ok()?;
+        let exception = rule["action"]["type"] == "ignore-previous-rules";
+        let json = rule.to_string();
+        if seen.insert(json.clone()) {
+            if exception {
+                exceptions.push(json);
+            } else {
+                blocks.push(json);
+            }
+        }
+    }
+    let room = RULES_PER_FILTER
+        .checked_sub(exceptions.len())
+        .filter(|room| *room > 0)?;
+    let parts = blocks
+        .chunks(room)
+        .map(|chunk| {
+            let all: Vec<&str> = chunk
+                .iter()
+                .chain(&exceptions)
+                .map(String::as_str)
+                .collect();
+            format!("[{}]", all.join(","))
+        })
+        .collect();
+    Some((parts, blocks.len() + exceptions.len()))
 }
 
 // The webkit2gtk crate has no safe wrapper for content filters, so this calls the C API.
@@ -235,7 +305,11 @@ impl Store {
         }))
     }
 
-    fn load(self, done: impl FnOnce(Option<*mut ffi::WebKitUserContentFilter>) + 'static) {
+    fn load(
+        self,
+        id: CString,
+        done: impl FnOnce(Option<*mut ffi::WebKitUserContentFilter>) + 'static,
+    ) {
         let callback: Done = Box::new(move |store, result| {
             let mut error = std::ptr::null_mut();
             // SAFETY: called from the async callback of `load` with its own result.
@@ -254,7 +328,7 @@ impl Store {
         unsafe {
             ffi::webkit_user_content_filter_store_load(
                 self.0,
-                c"kev".as_ptr(),
+                id.as_ptr(),
                 std::ptr::null_mut(),
                 Some(finished),
                 Box::into_raw(Box::new(callback)).cast(),
@@ -262,7 +336,7 @@ impl Store {
         }
     }
 
-    fn save(self, json: String, done: impl FnOnce(FilterResult) + 'static) {
+    fn save(self, id: CString, json: String, done: impl FnOnce(FilterResult) + 'static) {
         let bytes = glib::Bytes::from_owned(json.into_bytes());
         let callback: Done = Box::new(move |store, result| {
             let mut error = std::ptr::null_mut();
@@ -281,7 +355,7 @@ impl Store {
         unsafe {
             ffi::webkit_user_content_filter_store_save(
                 self.0,
-                c"kev".as_ptr(),
+                id.as_ptr(),
                 bytes.to_glib_none().0,
                 std::ptr::null_mut(),
                 Some(finished),
