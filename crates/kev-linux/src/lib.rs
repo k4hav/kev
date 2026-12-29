@@ -17,8 +17,8 @@ use tao::{
     window::WindowBuilder,
 };
 use webkit2gtk::{
-    CookieManagerExt, CookiePersistentStorage, URISchemeRequestExt, WebContext, WebContextExt,
-    WebViewExt,
+    CacheModel, CookieManagerExt, CookiePersistentStorage, URISchemeRequestExt, WebContext,
+    WebContextExt, WebViewExt,
 };
 use wry::{WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
@@ -55,6 +55,7 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
         setup_context(&context, &ui);
     }
     ui.add_tab(&first_page, &first, true);
+    ui.start_memory_saver();
 
     panels::connect(&ui);
     shortcuts(&ui);
@@ -123,6 +124,9 @@ fn setup_context(context: &WebContext, ui: &Ui) {
         let stream = gio::MemoryInputStream::from_bytes(&bytes);
         request.finish(&stream, length, Some("text/html"));
     });
+
+    // A smaller in-memory cache than the default for web browsers
+    context.set_cache_model(CacheModel::DocumentBrowser);
 
     let data = ui.store.data_dir();
     let _ = std::fs::create_dir_all(data);

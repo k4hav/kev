@@ -6,6 +6,7 @@ use kev_core::{HOME_PAGE, pages, store::Store};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::{Duration, Instant},
 };
 use webkit2gtk::{
     FindControllerExt, FindOptions, LoadEvent, NavigationPolicyDecision,
@@ -15,12 +16,16 @@ use webkit2gtk::{
 };
 
 const CLOSED_LIMIT: usize = 20;
+/// Memory saver: a background tab is unloaded after this long.
+const SLEEP_AFTER: Duration = Duration::from_secs(10 * 60);
 
 struct Tab {
     page: gtk::Box,
     view: webkit2gtk::WebView,
     header: gtk::EventBox,
     body: gtk::Box,
+    last_used: Instant,
+    asleep: bool,
 }
 
 /// The widgets shared by all tabs.
@@ -47,6 +52,8 @@ pub struct Ui {
     list: Rc<RefCell<Vec<Tab>>>,
     active: Rc<Cell<usize>>,
     closed: Rc<RefCell<Vec<String>>>,
+    /// Tabs that opened each other share one process, so they are never unloaded.
+    shared: Rc<RefCell<Vec<webkit2gtk::WebView>>>,
 }
 
 impl Ui {
@@ -126,6 +133,7 @@ impl Ui {
             list: Rc::default(),
             active: Rc::default(),
             closed: Rc::default(),
+            shared: Rc::default(),
         };
 
         let u = ui.clone();
@@ -362,6 +370,8 @@ impl Ui {
         let index = {
             let mut list = self.list.borrow_mut();
             list.push(Tab {
+                last_used: Instant::now(),
+                asleep: false,
                 page: page.clone(),
                 view: view.clone(),
                 header,
@@ -422,6 +432,9 @@ impl Ui {
             let child = webkit2gtk::WebView::builder().related_view(parent).build();
             let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
             page.pack_start(&child, true, true, 0);
+            ui.shared
+                .borrow_mut()
+                .extend([parent.clone(), child.clone()]);
             ui.add_tab(&page, &child, true);
             Some(child.upcast())
         });
@@ -493,16 +506,28 @@ impl Ui {
     }
 
     fn select(&self, index: usize) {
+        let wake;
         {
-            let list = self.list.borrow();
+            let mut list = self.list.borrow_mut();
             if index >= list.len() {
                 return;
             }
+            // The tab we are leaving starts to age now
+            if let Some(old) = list.get_mut(self.active.get()) {
+                old.last_used = Instant::now();
+            }
             self.active.set(index);
+            wake = std::mem::take(&mut list[index].asleep).then(|| list[index].view.clone());
+        }
+        {
+            let list = self.list.borrow();
             for (number, tab) in list.iter().enumerate() {
                 set_class(&tab.body, "kev-selected", number == index);
             }
             self.stack.set_visible_child(&list[index].page);
+        }
+        if let Some(view) = wake {
+            view.reload();
         }
         self.hide_find();
         self.sync();
@@ -525,6 +550,36 @@ impl Ui {
         let count = self.list.borrow().len();
         let step = if forward { 1 } else { count - 1 };
         self.select((self.active.get() + step) % count);
+    }
+
+    /// Checks once a minute for tabs that can be unloaded.
+    pub fn start_memory_saver(&self) {
+        let ui = self.clone();
+        glib::timeout_add_local(Duration::from_secs(60), move || {
+            if ui.store.settings().memory_saver {
+                ui.unload_idle_tabs();
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
+    /// Ends the web process of old background tabs. They reload when selected.
+    fn unload_idle_tabs(&self) {
+        let mut idle = Vec::new();
+        for (number, tab) in self.list.borrow_mut().iter_mut().enumerate() {
+            let busy = tab.view.is_playing_audio() || tab.view.is_loading();
+            let shared = self.shared.borrow().contains(&tab.view);
+            if number == self.active.get() || tab.asleep || busy || shared {
+                continue;
+            }
+            if tab.last_used.elapsed() >= SLEEP_AFTER {
+                tab.asleep = true;
+                idle.push(tab.view.clone());
+            }
+        }
+        for view in idle {
+            view.terminate_web_process();
+        }
     }
 
     /// Opens `url` in a new tab that shares logins with the current one.

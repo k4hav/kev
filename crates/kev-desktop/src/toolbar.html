@@ -2,15 +2,17 @@
 <meta charset="utf-8">
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; overflow: hidden; background: #141218; color: #e6e0e9; user-select: none;
+  body { margin: 0; overflow: hidden; background: #08090c; color: #ececf1; user-select: none;
          font: 13px system-ui, sans-serif; }
-  .row { display: flex; align-items: center; gap: 4px; padding: 0 10px; background: #211f26; }
-  #tabs { height: 40px; align-items: flex-end; background: #141218; }
+  .row { display: flex; align-items: center; gap: 4px; padding: 0 10px; background: #15161d; }
+  #tabs { height: 40px; align-items: flex-end; background: #08090c; }
+  #bar { border-top: 1px solid #ffffff17; }
   #bar { height: 48px; }
   #marks { height: 32px; overflow: hidden; }
   .tab { display: flex; align-items: center; gap: 6px; width: 210px; min-width: 60px; height: 32px;
-         padding: 0 6px 0 14px; border-radius: 16px 16px 0 0; color: #cac4d0; }
-  .tab.on { background: #211f26; color: #e6e0e9; }
+         padding: 0 6px 0 14px; border-radius: 14px 14px 0 0; color: #a9a9b8;
+         border: 1px solid transparent; border-bottom: 0; }
+  .tab.on { background: #15161d; color: #ececf1; border-color: #ffffff17; }
   .tab span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   button { border: 0; background: none; color: inherit; border-radius: 999px; font: inherit;
            display: grid; place-items: center; width: 36px; height: 36px; flex: none; padding: 0; }
@@ -20,8 +22,8 @@
   #add { width: 30px; height: 30px; margin: 0 4px 2px; }
   svg { width: 20px; height: 20px; }
   #box { flex: 1; display: flex; align-items: center; height: 36px; margin: 0 6px; padding-left: 16px;
-         background: #2b2930; border: 2px solid transparent; border-radius: 999px; }
-  #box:focus-within { border-color: var(--p); background: #141218; }
+         background: #ffffff0a; border: 1px solid #ffffff17; border-radius: 999px; }
+  #box:focus-within { border-color: var(--p); }
   input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
   #star { width: 32px; height: 32px; }
   .on-accent { color: var(--p); }

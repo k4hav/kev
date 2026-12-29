@@ -50,6 +50,7 @@ pub struct Settings {
     pub bookmarks_bar: bool,
     pub restore_tabs: bool,
     pub adblock: bool,
+    pub memory_saver: bool,
 }
 
 impl Default for Settings {
@@ -60,6 +61,7 @@ impl Default for Settings {
             bookmarks_bar: true,
             restore_tabs: false,
             adblock: true,
+            memory_saver: true,
         }
     }
 }
@@ -123,6 +125,7 @@ impl Store {
                 "bookmarks_bar" => settings.bookmarks_bar = value == "on",
                 "restore_tabs" => settings.restore_tabs = value == "on",
                 "adblock" => settings.adblock = value == "on",
+                "memory_saver" => settings.memory_saver = value == "on",
                 _ => {}
             }
         }

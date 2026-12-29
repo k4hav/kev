@@ -1115,17 +1115,24 @@ dependencies = [
 name = "kev-app"
 version = "0.1.0"
 dependencies = [
- "kev-core",
  "kev-linux",
  "kev-macos",
  "kev-windows",
- "tao",
- "wry",
 ]
 
 [[package]]
 name = "kev-core"
 version = "0.1.0"
+
+[[package]]
+name = "kev-desktop"
+version = "0.1.0"
+dependencies = [
+ "kev-core",
+ "serde_json",
+ "tao",
+ "wry",
+]
 
 [[package]]
 name = "kev-linux"
@@ -1144,16 +1151,14 @@ dependencies = [
 name = "kev-macos"
 version = "0.1.0"
 dependencies = [
- "tao",
- "wry",
+ "kev-desktop",
 ]
 
 [[package]]
 name = "kev-windows"
 version = "0.1.0"
 dependencies = [
- "tao",
- "wry",
+ "kev-desktop",
 ]
 
 [[package]]

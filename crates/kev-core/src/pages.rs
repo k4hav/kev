@@ -80,17 +80,17 @@ fn shell(title: &str, settings: &Settings, body: &str) -> String {
 
 const CSS: &str = "
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#141218;color:#e6e0e9;
+body{margin:0;min-height:100vh;background:#0d0e13;color:#ececf1;
   font:15px system-ui,sans-serif}
 a{color:inherit;text-decoration:none}
 main{max-width:720px;margin:0 auto;padding:48px 20px}
 h1{font-weight:500;margin:0 0 24px}
 h2{font-size:14px;color:var(--p);margin:28px 0 8px 8px}
-.card{background:#211f26;border-radius:24px;overflow:hidden}
+.card{background:#15161d;border:1px solid #ffffff14;border-radius:24px;overflow:hidden}
 .row{display:flex;align-items:center;justify-content:space-between;gap:16px;
-  padding:16px 22px;border-top:1px solid #2b2930;flex-wrap:wrap}
+  padding:16px 22px;border-top:1px solid #ffffff10;flex-wrap:wrap}
 .row:first-child{border-top:0}
-a.row:hover{background:#2b2930}
+a.row:hover{background:#ffffff0a}
 .row small{display:block;color:#cac4d0;margin-top:3px}
 .chips{display:flex;gap:8px;flex-wrap:wrap}
 .chip{padding:8px 16px;border-radius:999px;border:1px solid #49454f}
@@ -104,23 +104,30 @@ a.row:hover{background:#2b2930}
 .switch.on{background:var(--p)}
 .switch.on::after{left:26px;background:var(--op)}
 .home{display:flex;flex-direction:column;align-items:center;justify-content:center;
-  min-height:100vh;gap:28px;padding:20px;
-  background:radial-gradient(ellipse at 50% 0,color-mix(in srgb,var(--c) 45%,transparent),transparent 60%)}
-.home h1{font-size:64px;font-weight:700;letter-spacing:-3px;color:var(--p);margin:0}
-.greet{color:#cac4d0;font-size:18px;margin-top:-22px}
-form{display:flex;align-items:center;gap:12px;width:min(640px,100%);height:58px;padding:0 8px 0 22px;
-  background:#2b2930;border:2px solid transparent;border-radius:999px}
+  min-height:100vh;gap:14px;padding:20px;
+  background:radial-gradient(60% 55% at 50% 0,color-mix(in srgb,var(--c) 55%,transparent),transparent),
+    radial-gradient(40% 40% at 0 100%,color-mix(in srgb,var(--c) 25%,transparent),transparent)}
+.orb{width:68px;height:68px;border-radius:22px;display:grid;place-items:center;font:700 34px system-ui;
+  color:var(--op);background:linear-gradient(145deg,#fff,var(--p) 45%,var(--c));
+  box-shadow:0 14px 40px color-mix(in srgb,var(--c) 70%,transparent);margin-bottom:8px}
+.greet{color:#a9a9b8;font-size:14px}
+.home h1{font-size:34px;font-weight:600;letter-spacing:-.5px;margin:0 0 14px;text-align:center}
+form{display:flex;align-items:center;gap:12px;width:min(600px,100%);height:56px;padding:0 7px 0 20px;
+  background:#ffffff0a;border:1px solid #ffffff1f;border-radius:999px;
+  box-shadow:inset 0 1px 0 #ffffff14,0 12px 32px #00000066}
 form:focus-within{border-color:var(--p)}
-form input{flex:1;min-width:0;background:none;border:0;outline:0;color:inherit;font:inherit;font-size:17px}
-form button{border:0;border-radius:999px;height:42px;padding:0 22px;background:var(--p);
-  color:var(--op);font:600 15px system-ui}
-.tiles{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;max-width:640px}
+form input{flex:1;min-width:0;background:none;border:0;outline:0;color:inherit;font:inherit;font-size:16px}
+form button{border:0;border-radius:50%;width:42px;height:42px;display:grid;place-items:center;
+  background:#f4f4f8;cursor:pointer;flex:none}
+.tiles{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;max-width:640px;margin-top:22px}
 .tile{width:100px;padding:14px 6px;border-radius:20px;display:flex;flex-direction:column;
   align-items:center;gap:10px;font-size:13px}
-.tile:hover{background:#2b2930}
-.tile b{width:48px;height:48px;border-radius:50%;background:var(--c);display:grid;place-items:center;font-size:19px}
+.tile:hover{background:#ffffff0d}
+.tile b{width:48px;height:48px;border-radius:16px;background:#ffffff0d;border:1px solid #ffffff1a;
+  display:grid;place-items:center;font-size:19px;color:var(--p)}
 .tile span{max-width:88px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.corner{position:fixed;right:18px;bottom:18px;padding:12px;border-radius:50%;background:#211f26;display:flex}
+.corner{position:fixed;right:18px;bottom:18px;padding:12px;border-radius:50%;background:#ffffff0d;
+  border:1px solid #ffffff14;display:flex}
 ";
 
 /// The page for a kev:// address. `note` describes the ad blocker on this platform.
@@ -166,10 +173,11 @@ fn home(store: &Store, settings: &Settings) -> String {
     let action = settings.search_url().trim_end_matches("?q=");
     let search = icon("search", "#cac4d0");
     let gear = icon("settings", "#cac4d0");
+    let go = icon("forward", "#15161d");
     let body = format!(
-        "<div class=home><h1>kev</h1><div class=greet id=g></div>\
+        "<div class=home><div class=orb>k</div><div class=greet id=g></div><h1>What are you looking for?</h1>\
          <form action=\"{action}\">{search}<input name=q placeholder=\"Search the web\" required autocomplete=off>\
-         <button>Search</button></form><div class=tiles>{tiles}</div></div>\
+         <button title=Search>{go}</button></form><div class=tiles>{tiles}</div></div>\
          <a class=corner href=\"kev://settings\" title=Settings>{gear}</a>\
          <script>const h=new Date().getHours();\
          g.textContent=h<12?'Good morning':h<17?'Good afternoon':'Good evening'</script>"
@@ -235,12 +243,24 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
         })
         .collect();
     let clear = |value: &str| format!("<a class=chip href=\"{}\">Clear</a>", link("clear", value));
+    let saver = if cfg!(target_os = "linux") {
+        format!(
+            "<h2>Performance</h2><div class=card>{}</div>",
+            row(
+                "Memory saver",
+                "Frees the memory of tabs you have not used for 10 minutes",
+                switch("memory_saver", settings.memory_saver)
+            )
+        )
+    } else {
+        String::new()
+    };
     let body = format!(
         "<main><h1>Settings</h1>\
          <h2>Search</h2><div class=card>{}</div>\
          <h2>Appearance</h2><div class=card>{}{}</div>\
          <h2>On startup</h2><div class=card>{}</div>\
-         <h2>Privacy</h2><div class=card>{}{}{}</div></main>",
+         {saver}<h2>Privacy</h2><div class=card>{}{}{}</div></main>",
         row(
             "Search engine",
             "Used by the address bar",
