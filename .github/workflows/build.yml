@@ -1,6 +1,7 @@
 name: Build
 
-on: [push, pull_request]
+# Runs only when started by hand: Actions tab > Build > Run workflow
+on: workflow_dispatch
 
 jobs:
   build:
