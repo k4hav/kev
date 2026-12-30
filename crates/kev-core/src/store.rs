@@ -56,6 +56,12 @@ pub struct Settings {
     /// True means they are blocked.
     pub third_party_cookies: bool,
     pub clean_links: bool,
+    /// What is behind the new tab page: "shapes", "plain" or "picture".
+    pub background: String,
+    /// What the computer search looks at, besides files.
+    pub search_commands: bool,
+    pub search_brave: bool,
+    pub search_images: bool,
 }
 
 impl Default for Settings {
@@ -71,6 +77,10 @@ impl Default for Settings {
             https_only: true,
             third_party_cookies: true,
             clean_links: true,
+            background: "shapes".into(),
+            search_commands: true,
+            search_brave: true,
+            search_images: true,
         }
     }
 }
@@ -91,6 +101,31 @@ impl Settings {
 pub struct Page {
     pub url: String,
     pub title: String,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum DownloadState {
+    Loading,
+    Done,
+    Failed,
+}
+
+#[derive(Clone)]
+pub struct Download {
+    pub id: u64,
+    pub state: DownloadState,
+    pub path: PathBuf,
+    pub url: String,
+}
+
+impl Download {
+    pub fn name(&self) -> String {
+        let name = self
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned());
+        name.unwrap_or_else(|| self.url.clone())
+    }
 }
 
 /// The folders differ per OS, so each platform passes its own.
@@ -139,6 +174,10 @@ impl Store {
                 "https_only" => settings.https_only = value == "on",
                 "third_party_cookies" => settings.third_party_cookies = value == "on",
                 "clean_links" => settings.clean_links = value == "on",
+                "background" => settings.background = value.into(),
+                "search_commands" => settings.search_commands = value == "on",
+                "search_brave" => settings.search_brave = value == "on",
+                "search_images" => settings.search_images = value == "on",
                 _ => {}
             }
         }
@@ -225,6 +264,112 @@ impl Store {
 
     pub fn clear_history(&self) {
         Self::write_pages(self.data.join("history.tsv"), &[]);
+    }
+
+    /// Newest first.
+    pub fn downloads(&self) -> Vec<Download> {
+        let text = Self::read(self.data.join("downloads.tsv"));
+        let parse = |line: &str| {
+            let mut parts = line.splitn(4, '\t');
+            Some(Download {
+                id: parts.next()?.parse().ok()?,
+                state: match parts.next()? {
+                    "done" => DownloadState::Done,
+                    "failed" => DownloadState::Failed,
+                    _ => DownloadState::Loading,
+                },
+                path: parts.next()?.into(),
+                url: parts.next()?.into(),
+            })
+        };
+        text.lines().filter_map(parse).collect()
+    }
+
+    fn write_downloads(&self, list: &[Download]) {
+        let clean = |text: &str| text.replace(['\t', '\n', '\r'], " ");
+        let text = list
+            .iter()
+            .map(|d| {
+                let state = match d.state {
+                    DownloadState::Loading => "loading",
+                    DownloadState::Done => "done",
+                    DownloadState::Failed => "failed",
+                };
+                let path = clean(&d.path.to_string_lossy());
+                format!("{}\t{state}\t{path}\t{}\n", d.id, clean(&d.url))
+            })
+            .collect();
+        Self::write(self.data.join("downloads.tsv"), text);
+    }
+
+    /// Records a new download and returns its number.
+    pub fn add_download(&self, url: &str, path: &std::path::Path) -> u64 {
+        let mut list = self.downloads();
+        let id = list.iter().map(|d| d.id).max().unwrap_or(0) + 1;
+        let download = Download {
+            id,
+            state: DownloadState::Loading,
+            path: path.into(),
+            // "data:" addresses hold the whole file, so they are not kept
+            url: url.chars().take(500).collect(),
+        };
+        list.insert(0, download);
+        list.truncate(200);
+        self.write_downloads(&list);
+        id
+    }
+
+    pub fn finish_download(&self, id: u64, ok: bool) {
+        let mut list = self.downloads();
+        if let Some(download) = list.iter_mut().find(|d| d.id == id) {
+            download.state = if ok {
+                DownloadState::Done
+            } else {
+                DownloadState::Failed
+            };
+        }
+        self.write_downloads(&list);
+    }
+
+    /// Like `finish_download`, for engines that only report the address.
+    pub fn finish_download_url(&self, url: &str, ok: bool) {
+        let url: String = url.chars().take(500).collect();
+        let list = self.downloads();
+        let found = list
+            .iter()
+            .find(|d| d.url == url && d.state == DownloadState::Loading);
+        if let Some(download) = found {
+            self.finish_download(download.id, ok);
+        }
+    }
+
+    pub fn downloading(&self) -> bool {
+        self.downloads()
+            .iter()
+            .any(|d| d.state == DownloadState::Loading)
+    }
+
+    /// Marks what was still loading when Kev was closed.
+    pub fn stop_downloads(&self) {
+        let mut list = self.downloads();
+        for download in &mut list {
+            if download.state == DownloadState::Loading {
+                download.state = DownloadState::Failed;
+            }
+        }
+        self.write_downloads(&list);
+    }
+
+    /// Empties the list. The files stay where they are.
+    pub fn clear_downloads(&self) {
+        let mut list = self.downloads();
+        list.retain(|d| d.state == DownloadState::Loading);
+        self.write_downloads(&list);
+    }
+
+    /// The user's picture for the new tab page.
+    pub fn wallpaper(&self) -> PathBuf {
+        self.data.join("wallpaper")
     }
 
     /// The tabs that were open, for "restore tabs on startup".

@@ -37,6 +37,9 @@ pub fn connect(ui: &Ui) {
     let u = ui.clone();
     ui.shield.connect_clicked(move |_| shield_panel(&u));
     let u = ui.clone();
+    ui.downloads
+        .connect_clicked(move |_| crate::downloads::panel(&u));
+    let u = ui.clone();
     ui.menu.connect_clicked(move |_| menu_panel(&u));
 }
 
@@ -93,7 +96,7 @@ fn address_bar(ui: &Ui) {
     });
 }
 
-pub(crate) fn popover(anchor: &gtk::Button) -> (gtk::Popover, gtk::Box) {
+pub fn popover(anchor: &gtk::Button) -> (gtk::Popover, gtk::Box) {
     let popover = gtk::Popover::new(Some(anchor));
     popover.set_position(gtk::PositionType::Bottom);
     let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -203,14 +206,33 @@ fn menu_panel(ui: &Ui) {
         Ui::reopen_tab,
     );
     line();
-    item("add", "Save page offline", "Ctrl+S", crate::offline::save);
-    item("search", "Search this computer", "Ctrl+K", |u| u.load("kev://search"));
-    item("history", "Offline pages", "Ctrl+O", |u| u.load("kev://offline"));
-    item("history", "History", "Ctrl+H", |u| u.load("kev://history"));
+    item("save", "Save page offline", "Ctrl+S", crate::offline::save);
     item("search", "Find in page", "Ctrl+F", Ui::show_find);
-    item("add", "Zoom in", "Ctrl +", |u| u.zoom(0.1));
-    item("minus", "Zoom out", "Ctrl -", |u| u.zoom(-0.1));
-    item("globe", "Actual size", "Ctrl 0", Ui::reset_zoom);
+    line();
+    item("computer", "Search this computer", "Ctrl+K", |u| {
+        u.load("kev://search")
+    });
+    item("offline", "Offline pages", "Ctrl+O", |u| {
+        u.load("kev://offline")
+    });
+    item("history", "History", "Ctrl+H", |u| u.load("kev://history"));
+    item("download", "Downloads", "Ctrl+J", |u| {
+        u.load("kev://downloads")
+    });
+    line();
+    // The menu stays open while zooming
+    let zoom = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    zoom.pack_start(&label("Zoom", "kev-body"), true, true, 14);
+    let button = |name: &str, tip: &str, action: fn(&Ui)| {
+        let button = icon_button(name, tip);
+        let u = ui.clone();
+        button.connect_clicked(move |_| action(&u));
+        zoom.pack_start(&button, false, false, 0);
+    };
+    button("minus", "Zoom out (Ctrl -)", |u| u.zoom(-0.1));
+    button("globe", "Actual size (Ctrl 0)", Ui::reset_zoom);
+    button("add", "Zoom in (Ctrl +)", |u| u.zoom(0.1));
+    content.pack_start(&zoom, false, false, 2);
     line();
     item("settings", "Settings", "Ctrl ,", |u| {
         u.load("kev://settings")

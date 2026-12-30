@@ -1,8 +1,8 @@
-//! Icons and the built-in pages: kev://home, kev://history and kev://settings.
+//! Icons and the built-in pages: new tab, history, downloads and settings.
 
 use crate::{
     safety::decode,
-    store::{ACCENTS, SEARCH_ENGINES, Settings, Store, host_of},
+    store::{ACCENTS, DownloadState, SEARCH_ENGINES, Settings, Store, host_of},
 };
 use std::hash::{BuildHasher, RandomState};
 
@@ -29,6 +29,26 @@ pub fn icon(name: &str, color: &str) -> String {
         "star" | "star-filled" => {
             "M12 3.800l2.500 5.200 5.700.8-4.100 4 1 5.700-5.100-2.700-5.100 2.700 1-5.700-4.100-4 5.700-.8z"
         }
+        "download" => "M12 4v11M7 10.5l5 5 5-5M5 20h14",
+        "folder" => "M3.5 6.5h6l2 2.5h9v10h-17z",
+        "file" => "M6 3h8l4 4v14H6zM14 3v4h4",
+        "palette" => {
+            "M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.5-2s0-2.5 1.5-2.5h3c2 0 3-1.5 3-3.5 0-5.5-4-10-9-10zM7.5 11h.01M10.5 7.5h.01M15 8h.01"
+        }
+        "image" => "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9h.01",
+        "bolt" => "M13 3L5 13.5h6L10 21l8-10.5h-6z",
+        "cookie" => {
+            "M12 3a9 9 0 1 0 9 9c-2.5.5-4.5-1-4.5-3.5C14 9 12 6 12 3zM8 10h.01M9 15h.01M14.500 15h.01"
+        }
+        "link" => {
+            "M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"
+        }
+        "trash" => "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13",
+        "tabs" => "M4 8h12v12H4zM8 8V4h12v12h-4",
+        "terminal" => "M4 5h16v14H4zM7.5 9.5l3 2.5-3 2.5M12.5 15h4",
+        "save" => "M5 4h11l3 3v13H5zM8 4v5h7M8 20v-6h8v6",
+        "computer" => "M4 5h16v11H4zM2.500 19.500h19",
+        "offline" => "M6 3h12v18l-6-4-6 4zM9 9h6",
         "history" => "M4 12a8 8 0 1 0 2.300-5.600L4 9M4 4v5h5M12 8v4.500l3 2",
         "settings" => {
             "M4 7h9M19 7h1M4 17h1M11 17h9M16 4.500a2.500 2.500 0 1 0 0 5a2.500 2.500 0 0 0 0-5zM8 14.500a2.500 2.500 0 1 0 0 5a2.500 2.500 0 0 0 0-5z"
@@ -83,23 +103,41 @@ fn shell(title: &str, settings: &Settings, body: &str) -> String {
 
 const CSS: &str = "
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#0d0e13;color:#ececf1;
-  font:15px system-ui,sans-serif}
+html{scroll-behavior:smooth}
+body{margin:0;min-height:100vh;background:#0f1014;color:#e8e7ee;font:15px system-ui,sans-serif}
 a{color:inherit;text-decoration:none}
-main{max-width:720px;margin:0 auto;padding:48px 20px}
+svg{flex:none}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes pop{from{opacity:0;transform:scale(.6) rotate(-40deg)}to{opacity:1}}
 h1{font-size:40px;font-weight:800;letter-spacing:-1px;margin:0 0 24px}
-h2{font-size:15px;font-weight:700;color:var(--p);margin:30px 0 10px 12px}
+h2{font-size:15px;font-weight:700;color:var(--p);margin:30px 0 10px 12px;scroll-margin-top:24px}
+main{max-width:720px;margin:0 auto;padding:48px 20px;animation:rise .35s ease-out}
+.wide{max-width:960px;display:grid;grid-template-columns:200px 1fr;gap:28px;align-items:start}
+.wide h1{grid-column:1/-1;margin:0}
+.wide h2:first-child{margin-top:0}
+nav{position:sticky;top:24px;display:flex;flex-direction:column;gap:4px}
+nav a{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:999px;font-weight:600;
+  transition:background .2s,border-radius .3s cubic-bezier(.34,1.56,.64,1)}
+nav a:hover{background:var(--c);border-radius:14px}
+@media(max-width:760px){.wide{display:block}nav{display:none}.wide h1{margin-bottom:12px}}
 .card{display:flex;flex-direction:column;gap:3px;border-radius:28px;overflow:hidden}
-.row{display:flex;align-items:center;justify-content:space-between;gap:16px;
-  padding:18px 22px;background:#181922;border-radius:6px;flex-wrap:wrap;transition:border-radius .25s}
-a.row:hover{background:#22232e;border-radius:20px}
-.row small{display:block;color:#cac4d0;margin-top:3px}
+.row{display:flex;align-items:center;gap:16px;padding:16px 20px;background:#1a1b22;border-radius:6px;
+  flex-wrap:wrap;transition:border-radius .25s,background .2s}
+a.row:hover{background:#23242e;border-radius:20px}
+.row .text{flex:1;min-width:180px;font-weight:600;overflow-wrap:anywhere}
+.row small{display:block;color:#b9b6c4;font-weight:400;margin-top:3px}
+.lead{width:42px;height:42px;border-radius:14px;background:var(--c);display:grid;place-items:center;flex:none}
+.empty{display:flex;flex-direction:column;align-items:center;gap:14px;padding:56px 20px;
+  background:#1a1b22;border-radius:28px;color:#b9b6c4}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
-.chip{padding:10px 18px;border-radius:999px;background:#ffffff12;font-weight:600;
+.chip{padding:10px 18px;border-radius:999px;background:#ffffff12;font-weight:600;border:0;cursor:pointer;
+  color:inherit;font-family:inherit;font-size:inherit;
   transition:border-radius .25s cubic-bezier(.34,1.56,.64,1),background .2s}
 .chip:hover{background:#ffffff22}
 .chip:active{border-radius:10px}
 .chip.on{background:var(--p);color:var(--op);border-radius:14px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px}
+.top h1{margin:0}
 .dot{width:36px;height:36px;border-radius:50%;padding:0;border:3px solid transparent}
 .dot.on{border-color:#fff;border-radius:12px}
 .switch{width:52px;height:32px;border-radius:999px;background:#49454f;position:relative;flex:none;
@@ -108,31 +146,55 @@ a.row:hover{background:#22232e;border-radius:20px}
   border-radius:50%;background:#cac4d0;transition:.3s cubic-bezier(.34,1.56,.64,1)}
 .switch.on{background:var(--p)}
 .switch.on::after{left:22px;top:4px;width:24px;height:24px;background:var(--op)}
-.home{display:flex;flex-direction:column;align-items:center;justify-content:center;
-  min-height:100vh;gap:14px;padding:20px;
-  background:radial-gradient(60% 55% at 50% 0,color-mix(in srgb,var(--c) 55%,transparent),transparent),
-    radial-gradient(40% 40% at 0 100%,color-mix(in srgb,var(--c) 25%,transparent),transparent)}
-.orb{width:80px;height:80px;border-radius:30px 30px 30px 10px;display:grid;place-items:center;
-  font:800 40px system-ui;color:var(--op);background:var(--p);margin-bottom:8px}
+.home{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  min-height:100vh;gap:12px;padding:20px 20px 10vh;overflow:hidden}
+.home>*{position:relative;animation:rise .45s cubic-bezier(.2,.9,.3,1.2) backwards}
+.home>h1{animation-delay:.05s}.home>form{animation-delay:.1s}
+.home.picture{background:linear-gradient(#0000004d,#00000080),var(--w) center/cover no-repeat fixed}
+.home>.shape{position:absolute;fill:var(--c);pointer-events:none;
+  animation:pop .8s cubic-bezier(.2,.9,.3,1.3) backwards}
+.shape.a{width:420px;right:-130px;top:-130px;opacity:.38}
+.shape.b{width:330px;left:-110px;bottom:-90px;opacity:.26;animation-delay:.08s}
+.shape.c{width:96px;left:14%;top:16%;opacity:.3;animation-delay:.16s}
+.orb{width:76px;height:76px;border-radius:28px 28px 28px 10px;display:grid;place-items:center;
+  font:800 38px system-ui;color:var(--op);background:var(--p);margin-bottom:6px}
 .greet{color:var(--p);font-size:15px;font-weight:600}
-.home h1{font-size:40px;font-weight:800;letter-spacing:-1px;margin:0 0 14px;text-align:center}
+.home h1{font-size:38px;margin:0 0 16px;text-align:center}
 form{display:flex;align-items:center;gap:12px;width:min(620px,100%);height:64px;padding:0 8px 0 24px;
-  background:#1c1d27;border:2px solid transparent;border-radius:999px;transition:border-color .2s}
-form:focus-within{border-color:var(--p)}
+  background:#1e1f28;border:2px solid transparent;border-radius:999px;box-shadow:0 10px 30px #0006;
+  transition:border-color .2s,transform .3s cubic-bezier(.34,1.56,.64,1)}
+form:focus-within{border-color:var(--p);transform:scale(1.02)}
 form input{flex:1;min-width:0;background:none;border:0;outline:0;color:inherit;font:inherit;font-size:17px}
 form button{border:0;border-radius:999px;width:56px;height:48px;display:grid;place-items:center;
   background:var(--p);cursor:pointer;flex:none;transition:border-radius .25s cubic-bezier(.34,1.56,.64,1)}
 form button:hover{border-radius:16px}
-.tiles{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;max-width:640px;margin-top:22px}
-.tile{width:100px;padding:12px 6px;display:flex;flex-direction:column;align-items:center;gap:10px;
-  font-size:13px;font-weight:600}
-.tile b{width:60px;height:60px;border-radius:30px;background:var(--c);display:grid;place-items:center;
-  font-size:22px;color:#fff;transition:border-radius .3s cubic-bezier(.34,1.56,.64,1),transform .3s}
-.tile:hover b{border-radius:18px;transform:scale(1.08)}
-.tile span{max-width:88px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.corner{position:fixed;right:18px;bottom:18px;padding:16px;border-radius:20px;background:var(--c);
-  display:flex}
+.home>.corner{position:fixed;right:18px;bottom:18px;padding:16px;border-radius:20px;background:var(--c);
+  display:flex;transition:border-radius .3s,transform .3s}
+.corner:hover{border-radius:999px;transform:rotate(45deg)}
+[hidden]{display:none!important}
+main>form{width:100%;margin-bottom:8px}
+.filters{margin-top:18px}
+.hint{margin-top:16px}
+.wait{display:flex;align-items:center;gap:12px;margin:18px 8px;color:var(--p);font-weight:600}
+.wait i{width:22px;height:22px;background:var(--p);border-radius:8px;animation:spin 1s linear infinite}
+@keyframes spin{50%{border-radius:50%}to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 ";
+
+/// A flower-like Material 3 Expressive shape with `bumps` rounded points.
+fn cookie(class: &str, bumps: u32, depth: f64) -> String {
+    let points: Vec<String> = (0..144)
+        .map(|step| {
+            let angle = f64::from(step) / 144.0 * std::f64::consts::TAU;
+            let radius = 100.0 * (1.0 + depth * (angle * f64::from(bumps)).cos()) / (1.0 + depth);
+            format!("{:.1},{:.1}", radius * angle.cos(), radius * angle.sin())
+        })
+        .collect();
+    format!(
+        "<svg class=\"shape {class}\" viewBox=\"-100 -100 200 200\"><polygon points=\"{}\"/></svg>",
+        points.join(" ")
+    )
+}
 
 /// The page for a kev:// address. `note` describes the ad blocker on this platform.
 pub fn render(url: &str, store: &Store, token: &str, note: &str) -> String {
@@ -153,66 +215,138 @@ pub fn render(url: &str, store: &Store, token: &str, note: &str) -> String {
     match url.trim_end_matches('/') {
         "kev://history" => history(store, &settings),
         "kev://settings" => settings_page(&settings, token, note),
+        "kev://downloads" => downloads(store, &settings, token),
         _ => home(store, &settings),
     }
 }
 
 /// Search over files, screenshots, commands and history on this computer.
 fn computer(store: &Store, settings: &Settings, token: &str, query: &str) -> String {
+    let groups = crate::search::search(store, query);
     let mut results = String::new();
-    for (heading, hits) in crate::search::search(store, query) {
+    let mut filters = String::from("<button class=\"chip on\" data-f=all>All</button>");
+    for (index, (heading, hits)) in groups.iter().enumerate() {
         if hits.is_empty() {
             continue;
         }
-        results.push_str(&format!("<h2>{heading}</h2><div class=card>"));
+        let symbol = ["file", "image", "terminal", "history"][index.min(3)];
+        filters += &format!(
+            "<button class=chip data-f={index}>{heading} {}</button>",
+            hits.len()
+        );
+        results += &format!("<section data-g={index}><h2>{heading}</h2><div class=card>");
         for hit in hits {
             let text = format!(
-                "<div>{}<small>{}</small></div>",
+                "{}<div class=text>{}<small>{}</small></div>",
+                lead(symbol),
                 escape(&hit.title),
                 escape(&hit.detail)
             );
-            results.push_str(&match hit.target {
+            results += &match &hit.target {
                 Some(target) => format!(
                     "<a class=row href=\"kev://set?token={token}&key=search_open&value={}\">{text}</a>",
-                    crate::safety::encode(&target)
+                    crate::safety::encode(target)
                 ),
-                None => format!("<div class=row>{text}</div>"),
-            });
+                // Commands are never run from here, only copied
+                None => format!(
+                    "<div class=row>{text}<button class=chip data-copy=\"{}\">Copy</button></div>",
+                    escape(&hit.title)
+                ),
+            };
         }
-        results.push_str("</div>");
+        results += "</div></section>";
     }
-    if results.is_empty() && !query.is_empty() {
-        results = "<h2>No results</h2>".into();
+    let results = if results.is_empty() {
+        let text = if query.is_empty() {
+            "Type a word from a file name, its text, a command or a page."
+        } else {
+            "Nothing found. Try a shorter word."
+        };
+        empty("computer", text)
+    } else {
+        format!("<div class=\"chips filters\">{filters}</div>{results}")
+    };
+    // Say what is missing instead of silently finding less
+    let mut hints = String::new();
+    if settings.search_images && !installed("tesseract") {
+        hints += &hint(
+            "image",
+            "To search text inside screenshots",
+            "sudo pacman -S tesseract tesseract-data-eng",
+        );
+    }
+    if settings.search_brave && !installed("sqlite3") {
+        hints += &hint(
+            "history",
+            "To include Brave history",
+            "sudo pacman -S sqlite",
+        );
     }
     let body = format!(
-        "<main><h1>Search this computer</h1><form action=\"kev://search\">\
-         <input name=q placeholder=\"Files, screenshots, commands, history\" value=\"{}\" autofocus autocomplete=off></form>\
-         {results}</main>",
-        escape(query)
+        "<main><div class=top><h1>Search this computer</h1>\
+         <a class=chip href=\"kev://settings\">Options</a></div>\
+         <form action=\"kev://search\" onsubmit=\"wait.hidden=false\">{}\
+         <input name=q placeholder=\"Files, screenshots, commands, history\" value=\"{}\" autofocus required autocomplete=off>\
+         <button title=Search>{}</button></form>\
+         <div class=wait id=wait hidden><i></i>Searching this computer...</div>\
+         {hints}{results}</main>{SEARCH_SCRIPT}",
+        icon("search", "#cac4d0"),
+        escape(query),
+        icon("forward", settings.colors().on_primary),
     );
     shell("Computer search", settings, &body)
 }
 
+/// Filtering by group, and copying a command.
+const SEARCH_SCRIPT: &str = "<script>\
+document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{\
+document.querySelectorAll('[data-f]').forEach(o=>o.classList.toggle('on',o===b));\
+document.querySelectorAll('[data-g]').forEach(s=>s.hidden=b.dataset.f!=='all'&&b.dataset.f!==s.dataset.g)});\
+document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{\
+const t=document.createElement('textarea');t.value=b.dataset.copy;document.body.append(t);t.select();\
+document.execCommand('copy');t.remove();b.textContent='Copied';b.classList.add('on')})</script>";
+
+fn installed(program: &str) -> bool {
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&paths).any(|folder| folder.join(program).is_file())
+}
+
+fn hint(symbol: &str, title: &str, command: &str) -> String {
+    format!(
+        "<div class=\"card hint\"><div class=row>{}<div class=text>{title}<small>{command}</small></div>\
+         <button class=chip data-copy=\"{command}\">Copy</button></div></div>",
+        lead(symbol)
+    )
+}
+
 /// Saved pages, with a search box for offline and online search.
 fn offline(store: &Store, settings: &Settings, token: &str, query: &str) -> String {
+    let link =
+        |key: &str, id: &str| format!("kev://set?token={token}&key={key}&value={}", escape(id));
     let rows: String = store
         .search_saved(query)
         .iter()
         .map(|page| {
             format!(
-                "<div class=row><div>{}<small>{}</small></div><div class=chips>\
-                 <a class=chip href=\"kev://set?token={token}&key=offline_open&value={id}\">Open</a>\
-                 <a class=chip href=\"kev://set?token={token}&key=offline_delete&value={id}\">Delete</a></div></div>",
+                "<div class=row>{}<div class=text>{}<small>{}</small></div><div class=chips>\
+                 <a class=\"chip on\" href=\"{}\">Open</a><a class=chip href=\"{}\">Delete</a></div></div>",
+                lead("offline"),
                 escape(&page.title),
                 escape(&page.url),
-                id = escape(&page.id),
+                link("offline_open", &page.id),
+                link("offline_delete", &page.id),
             )
         })
         .collect();
-    let rows = if rows.is_empty() {
-        "<div class=row><div>Nothing here yet<small>Press Ctrl+S on a page to save it</small></div></div>".into()
+    let content = if !rows.is_empty() {
+        format!("<h2>Saved</h2><div class=card>{rows}</div>")
+    } else if query.is_empty() {
+        empty(
+            "offline",
+            "Press Ctrl+S on a page to save it for offline reading.",
+        )
     } else {
-        rows
+        empty("offline", "No saved page has these words.")
     };
     let online = if query.is_empty() {
         String::new()
@@ -224,10 +358,12 @@ fn offline(store: &Store, settings: &Settings, token: &str, query: &str) -> Stri
         )
     };
     let body = format!(
-        "<main><h1>Offline pages</h1><form action=\"kev://offline\">\
-         <input name=q placeholder=\"Search saved pages\" value=\"{}\" autocomplete=off></form>\
-         <h2>Saved</h2><div class=card>{rows}</div>{online}</main>",
-        escape(query)
+        "<main><h1>Offline pages</h1><form action=\"kev://offline\">{}\
+         <input name=q placeholder=\"Search saved pages\" value=\"{}\" autocomplete=off>\
+         <button title=Search>{}</button></form>{content}{online}</main>",
+        icon("search", "#cac4d0"),
+        escape(query),
+        icon("forward", settings.colors().on_primary),
     );
     shell("Offline pages", settings, &body)
 }
@@ -286,48 +422,127 @@ fn blocked(settings: &Settings, query: &str, token: &str) -> String {
 }
 
 fn home(store: &Store, settings: &Settings) -> String {
-    let mut links: Vec<(String, String)> = store
-        .bookmarks()
-        .into_iter()
-        .take(8)
-        .map(|p| (p.url, p.title))
-        .collect();
-    if links.is_empty() {
-        links = [
-            ("https://youtube.com", "YouTube"),
-            ("https://github.com", "GitHub"),
-            ("https://wikipedia.org", "Wikipedia"),
-            ("https://reddit.com", "Reddit"),
-        ]
-        .map(|(url, name)| (url.to_string(), name.to_string()))
-        .into();
-    }
-    let tiles: String = links
-        .iter()
-        .map(|(url, name)| {
-            let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
-            format!(
-                "<a class=tile href=\"{}\"><b>{}</b><span>{}</span></a>",
-                escape(url),
-                escape(&letter),
-                escape(name)
-            )
-        })
-        .collect();
     // Each engine takes the query in a "q" parameter
     let action = settings.search_url().trim_end_matches("?q=");
     let search = icon("search", "#cac4d0");
-    let gear = icon("settings", "#cac4d0");
+    let gear = icon("settings", "#ffffff");
     let go = icon("forward", settings.colors().on_primary);
+    // Windows serves our pages over http, see kev-desktop
+    let address = if cfg!(windows) {
+        "http://kev.wallpaper/"
+    } else {
+        "kev://wallpaper"
+    };
+    let changed = std::fs::metadata(store.wallpaper()).and_then(|data| data.modified());
+    let version = changed
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+    let (class, style, shapes) = match (settings.background.as_str(), version) {
+        ("picture", Some(version)) => (
+            "home picture",
+            format!("--w:url({address}?v={})", version.as_millis()),
+            String::new(),
+        ),
+        ("plain", _) => ("home", String::new(), String::new()),
+        _ => (
+            "home",
+            String::new(),
+            cookie("a", 12, 0.07) + &cookie("b", 4, 0.16) + &cookie("c", 7, 0.12),
+        ),
+    };
+    // Only Linux has the computer search
+    let scope = if cfg!(target_os = "linux") {
+        format!(
+            "<div class=chips><button class=\"chip on\" data-a=\"{action}\" data-p=\"Search the web\">Web</button>\
+             <button class=chip data-a=\"kev://search\" data-p=\"Files, commands, history\">This computer</button></div>\
+             <script>document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{{\
+             document.querySelectorAll('[data-a]').forEach(o=>o.classList.toggle('on',o===b));\
+             f.action=b.dataset.a;q.placeholder=b.dataset.p;q.focus()}})</script>"
+        )
+    } else {
+        String::new()
+    };
     let body = format!(
-        "<div class=home><div class=orb>k</div><div class=greet id=g></div><h1>What are you looking for?</h1>\
-         <form action=\"{action}\">{search}<input name=q placeholder=\"Search the web\" required autocomplete=off>\
-         <button title=Search>{go}</button></form><div class=tiles>{tiles}</div></div>\
-         <a class=corner href=\"kev://settings\" title=Settings>{gear}</a>\
+        "<div class=\"{class}\" style=\"{style}\">{shapes}<div class=greet id=g></div>\
+         <h1>What are you looking for?</h1>\
+         {scope}<form id=f action=\"{action}\">{search}<input id=q name=q placeholder=\"Search the web\" required autocomplete=off>\
+         <button title=Search>{go}</button></form>\
+         <a class=corner href=\"kev://settings\" title=Settings>{gear}</a></div>\
          <script>const h=new Date().getHours();\
          g.textContent=h<12?'Good morning':h<17?'Good afternoon':'Good evening'</script>"
     );
     shell("New tab", settings, &body)
+}
+
+fn lead(name: &str) -> String {
+    format!("<span class=lead>{}</span>", icon(name, "#ffffff"))
+}
+
+fn empty(name: &str, text: &str) -> String {
+    format!("<div class=empty>{}<span>{text}</span></div>", lead(name))
+}
+
+fn downloads(store: &Store, settings: &Settings, token: &str) -> String {
+    let list = store.downloads();
+    let link = |key: &str, value: &str| format!("kev://set?token={token}&key={key}&value={value}");
+    let mut loading = false;
+    let rows: String = list
+        .iter()
+        .map(|item| {
+            let id = item.id.to_string();
+            let (status, mut buttons) = match item.state {
+                DownloadState::Loading => {
+                    loading = true;
+                    ("Downloading...".to_string(), String::new())
+                }
+                DownloadState::Failed => ("Failed or cancelled".to_string(), String::new()),
+                DownloadState::Done => match std::fs::metadata(&item.path) {
+                    Ok(data) => {
+                        let mut buttons = String::new();
+                        // Opening files is only offered where Kev can do it safely
+                        if cfg!(target_os = "linux") {
+                            buttons += &format!("<a class=\"chip on\" href=\"{}\">Open</a>", link("open", &id));
+                        }
+                        (size_text(data.len()), buttons)
+                    }
+                    Err(_) => ("Moved or deleted".to_string(), String::new()),
+                },
+            };
+            if item.state == DownloadState::Done {
+                buttons += &format!("<a class=chip href=\"{}\">Folder</a>", link("folder", &id));
+            }
+            format!(
+                "<div class=row>{}<div class=text>{}<small>{status}</small></div><div class=chips>{buttons}</div></div>",
+                lead("file"),
+                escape(&item.name())
+            )
+        })
+        .collect();
+    let content = if rows.is_empty() {
+        empty("download", "No downloads yet.")
+    } else {
+        format!("<div class=card>{rows}</div>")
+    };
+    // Look again while something is still loading
+    let refresh = if loading {
+        "<meta http-equiv=refresh content=2>"
+    } else {
+        ""
+    };
+    let body = format!(
+        "{refresh}<main><div class=top><h1>Downloads</h1><a class=chip href=\"{}\">Clear list</a></div>{content}</main>",
+        link("clear", "downloads")
+    );
+    shell("Downloads", settings, &body)
+}
+
+fn size_text(bytes: u64) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        1024..1_048_576 => format!("{:.1} KB", bytes as f64 / 1024.0),
+        1_048_576..1_073_741_824 => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+        _ => format!("{:.1} GB", bytes as f64 / 1_073_741_824.0),
+    }
 }
 
 fn history(store: &Store, settings: &Settings) -> String {
@@ -342,11 +557,14 @@ fn history(store: &Store, settings: &Settings) -> String {
             } else {
                 escape(&page.title)
             };
-            format!("<a class=row href=\"{url}\"><div>{title}<small>{url}</small></div></a>")
+            format!(
+                "<a class=row href=\"{url}\">{}<div class=text>{title}<small>{url}</small></div></a>",
+                lead("history")
+            )
         })
         .collect();
     if rows.is_empty() {
-        rows = "<div class=row>No history yet.</div>".into();
+        rows = empty("history", "No history yet.");
     }
     let body = format!("<main><h1>History</h1><div class=card>{rows}</div></main>");
     shell("History", settings, &body)
@@ -354,8 +572,11 @@ fn history(store: &Store, settings: &Settings) -> String {
 
 fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
     let link = |key: &str, value: &str| format!("kev://set?token={token}&key={key}&value={value}");
-    let row = |title: &str, hint: &str, control: String| {
-        format!("<div class=row><div>{title}<small>{hint}</small></div>{control}</div>")
+    let row = |symbol: &str, title: &str, hint: &str, control: String| {
+        format!(
+            "<div class=row>{}<div class=text>{title}<small>{hint}</small></div>{control}</div>",
+            lead(symbol)
+        )
     };
     let switch = |key: &str, on: bool| {
         let (class, next) = if on {
@@ -387,9 +608,43 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
             )
         })
         .collect();
+    let mut backgrounds: String = [("shapes", "Shapes"), ("plain", "Plain")]
+        .iter()
+        .map(|(id, name)| {
+            let on = if *id == settings.background {
+                " on"
+            } else {
+                ""
+            };
+            format!(
+                "<a class=\"chip{on}\" href=\"{}\">{name}</a>",
+                link("background", id)
+            )
+        })
+        .collect();
+    let on = if settings.background == "picture" {
+        " on"
+    } else {
+        ""
+    };
+    // Linux has a file dialog of its own. Elsewhere the page reads the file.
+    let picker = if cfg!(target_os = "linux") {
+        backgrounds += &format!(
+            "<a class=\"chip{on}\" href=\"{}\">Choose picture</a>",
+            link("wallpaper", "choose")
+        );
+        String::new()
+    } else {
+        backgrounds += &format!(
+            "<button class=\"chip{on}\" onclick=\"file.click()\">Choose picture</button>\
+             <input id=file type=file accept=\"image/*\" hidden>"
+        );
+        WALLPAPER_SCRIPT.replace("TOKEN", token)
+    };
     let clear = |value: &str| format!("<a class=chip href=\"{}\">Clear</a>", link("clear", value));
     let cookie_row = if cfg!(target_os = "linux") {
         row(
+            "cookie",
             "Block third-party cookies",
             "Some sign-in pages may need this off",
             switch("third_party_cookies", settings.third_party_cookies),
@@ -399,8 +654,9 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
     };
     let saver = if cfg!(target_os = "linux") {
         format!(
-            "<h2>Performance</h2><div class=card>{}</div>",
+            "<h2 id=s3>Performance</h2><div class=card>{}</div>",
             row(
+                "bolt",
                 "Memory saver",
                 "Frees the memory of tabs you have not used for 10 minutes",
                 switch("memory_saver", settings.memory_saver)
@@ -409,60 +665,160 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
     } else {
         String::new()
     };
+    let linux = cfg!(target_os = "linux");
+    let nav: String = [
+        (0, "search", "Search", true),
+        (1, "palette", "Appearance", true),
+        (2, "tabs", "On startup", true),
+        (6, "computer", "Computer search", linux),
+        (3, "bolt", "Performance", linux),
+        (4, "shield", "Security", true),
+        (5, "cookie", "Privacy", true),
+    ]
+    .iter()
+    .filter(|(.., shown)| *shown)
+    .map(|(id, symbol, name, _)| format!("<a href=#s{id}>{}{name}</a>", icon(symbol, "#ffffff")))
+    .collect();
+    let computer_search = if linux {
+        format!(
+            "<h2 id=s6>Computer search</h2><div class=card>{}{}{}</div>",
+            row(
+                "terminal",
+                "Terminal commands",
+                "Lines that look like they hold a password are never shown",
+                switch("search_commands", settings.search_commands)
+            ),
+            row(
+                "history",
+                "Brave history",
+                "Include the pages you visited in Brave",
+                switch("search_brave", settings.search_brave)
+            ),
+            row(
+                "image",
+                "Images and screenshots",
+                "Including the text inside screenshots",
+                switch("search_images", settings.search_images)
+            ),
+        )
+    } else {
+        String::new()
+    };
     let body = format!(
-        "<main><h1>Settings</h1>\
-         <h2>Search</h2><div class=card>{}</div>\
-         <h2>Appearance</h2><div class=card>{}{}</div>\
-         <h2>On startup</h2><div class=card>{}</div>\
-         {saver}<h2>Security</h2><div class=card>{}{}{}{}</div>\
-         <h2>Privacy</h2><div class=card>{}{}{}</div></main>",
+        "<main class=wide><h1>Settings</h1><nav>{nav}</nav><div>\
+         <h2 id=s0>Search</h2><div class=card>{}</div>\
+         <h2 id=s1>Appearance</h2><div class=card>{}{}{}</div>\
+         <h2 id=s2>On startup</h2><div class=card>{}</div>\
+         {computer_search}{saver}<h2 id=s4>Security</h2><div class=card>{}{}{}{}</div>\
+         <h2 id=s5>Privacy</h2><div class=card>{}{}{}</div></div></main>{picker}",
         row(
+            "search",
             "Search engine",
             "Used by the address bar",
             format!("<div class=chips>{engines}</div>")
         ),
         row(
+            "palette",
             "Accent color",
             "Toolbar and built-in pages",
             format!("<div class=chips>{colors}</div>")
         ),
         row(
+            "image",
+            "New tab background",
+            "Shapes, plain, or your own wallpaper",
+            format!("<div class=chips>{backgrounds}</div>")
+        ),
+        row(
+            "star",
             "Bookmarks bar",
             "Show it under the address bar",
             switch("bookmarks_bar", settings.bookmarks_bar)
         ),
         row(
+            "tabs",
             "Restore tabs",
             "Open the tabs from last time",
             switch("restore_tabs", settings.restore_tabs)
         ),
         row(
+            "shield",
             "Safe browsing",
             "Warns about phishing, malware and lookalike addresses",
             switch("safe_browsing", settings.safe_browsing)
         ),
         row(
+            "lock",
             "HTTPS only",
             "Warns before opening a page without encryption",
             switch("https_only", settings.https_only)
         ),
         cookie_row,
         row(
+            "link",
             "Clean links",
             "Removes tracking parts such as utm and fbclid",
             switch("clean_links", settings.clean_links)
         ),
-        row("Ad blocker", note, switch("adblock", settings.adblock)),
         row(
+            "shield-off",
+            "Ad blocker",
+            note,
+            switch("adblock", settings.adblock)
+        ),
+        row(
+            "history",
             "Browsing history",
             "Removes the list of visited pages",
             clear("history")
         ),
         row(
+            "trash",
             "Cookies and site data",
             "Signs you out of websites",
             clear("data")
         ),
     );
     shell("Settings", settings, &body)
+}
+
+/// Scales the chosen picture down and hands it to the app.
+const WALLPAPER_SCRIPT: &str = "<script>file.onchange=async()=>{\
+const bitmap=await createImageBitmap(file.files[0]);\
+const scale=Math.min(1,2560/bitmap.width);\
+const canvas=Object.assign(document.createElement('canvas'),\
+{width:bitmap.width*scale,height:bitmap.height*scale});\
+canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);\
+window.ipc.postMessage('TOKEN wallpaper:'+canvas.toDataURL('image/jpeg',0.88).split(',')[1])}</script>";
+
+/// Reads standard base64, as made by `toDataURL`.
+pub fn from_base64(text: &str) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut bits, mut count) = (0u32, 0);
+    for c in text.trim_end_matches('=').bytes() {
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = (bits << 6) | u32::from(value);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            bytes.push((bits >> count) as u8);
+        }
+    }
+    Some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64_is_decoded() {
+        assert_eq!(super::from_base64("a2V2IQ==").unwrap(), b"kev!");
+        assert!(super::from_base64("not base64!").is_none());
+    }
 }

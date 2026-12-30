@@ -21,16 +21,25 @@ use webkit2gtk::{
 };
 
 const CLOSED_LIMIT: usize = 20;
+/// How long a tab takes to slide open or shut.
+const SLIDE: Duration = Duration::from_millis(220);
+
+fn slide() -> gtk::Revealer {
+    let revealer = gtk::Revealer::new();
+    revealer.set_transition_type(gtk::RevealerTransitionType::SlideRight);
+    revealer.set_transition_duration(SLIDE.as_millis() as u32);
+    revealer
+}
 /// Memory saver: a background tab is unloaded after this long.
 const SLEEP_AFTER: Duration = Duration::from_secs(10 * 60);
 
 struct Tab {
     page: gtk::Box,
     view: webkit2gtk::WebView,
-    header: gtk::EventBox,
+    header: gtk::Revealer,
     body: gtk::Box,
-    title: gtk::Label,
-    close: gtk::Button,
+    /// The title and close button, shown on the active tab only.
+    details: gtk::Revealer,
     last_used: Instant,
     asleep: bool,
 }
@@ -48,6 +57,9 @@ pub struct Ui {
     pub reload: gtk::Button,
     pub home: gtk::Button,
     pub address: gtk::Entry,
+    pub downloads: gtk::Button,
+    /// Downloads that are still running.
+    pub loading: Rc<RefCell<Vec<(u64, webkit2gtk::Download)>>>,
     pub shield: gtk::Button,
     pub menu: gtk::Button,
     pub bookmarks: gtk::Box,
@@ -67,6 +79,8 @@ pub struct Ui {
 impl Ui {
     /// Builds the rows: tabs, address bar, bookmarks, pages, find bar.
     pub fn new(root: &gtk::Box, window: gtk::Window, store: Store) -> Self {
+        // Only our window is restyled, not system dialogs
+        window.style_context().add_class("kev-window");
         let strip = row(0, "kev-tabs");
         let tab_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
@@ -86,13 +100,14 @@ impl Ui {
         let home = icon_button("home", "Home (Alt+Home)");
         let address = gtk::Entry::new();
         address.set_placeholder_text(Some("Search or enter address"));
+        let downloads = icon_button("download", "Downloads (Ctrl+J)");
         let shield = icon_button("shield", "Ad blocker");
         let menu = icon_button("menu", "Menu");
         for button in [&back, &forward, &reload, &home] {
             toolbar.pack_start(button, false, false, 0);
         }
         toolbar.pack_start(&address, true, true, 6);
-        for button in [&shield, &menu] {
+        for button in [&downloads, &shield, &menu] {
             toolbar.pack_start(button, false, false, 0);
         }
 
@@ -131,6 +146,8 @@ impl Ui {
             reload,
             home,
             address,
+            downloads,
+            loading: Rc::default(),
             shield,
             menu,
             bookmarks,
@@ -303,7 +320,7 @@ impl Ui {
         }
         match key {
             "search_open" => {
-                crate::offline::open_result(&view, &decode(value));
+                crate::offline::open_result(self, &decode(value));
                 return;
             }
             "offline_open" => {
@@ -318,6 +335,18 @@ impl Ui {
             _ => {}
         }
         match (key, value) {
+            ("open", id) => return crate::downloads::open(self, id),
+            ("folder", id) => return crate::downloads::open_folder(self, id),
+            ("wallpaper", _) => {
+                // The dialog runs after this click has been handled
+                let ui = self.clone();
+                glib::idle_add_local_once(move || {
+                    let v = view.clone();
+                    crate::wallpaper::choose(&ui, move || v.reload());
+                });
+                return;
+            }
+            ("clear", "downloads") => self.store.clear_downloads(),
             ("clear", "history") => self.store.clear_history(),
             ("clear", "data") => {
                 let manager = view.context().and_then(|c| c.website_data_manager());
@@ -366,30 +395,32 @@ impl Ui {
     pub fn add_tab(&self, page: &gtk::Box, view: &webkit2gtk::WebView, switch: bool) {
         let title = gtk::Label::new(Some("New tab"));
         title.set_ellipsize(pango::EllipsizeMode::End);
-        title.set_width_chars(16);
-        title.set_max_width_chars(16);
+        title.set_width_chars(14);
+        title.set_max_width_chars(14);
         title.set_xalign(0.0);
         let close = gtk::Button::new();
-        close.set_image(Some(&image("close", DIM, 14)));
+        close.set_image(Some(&image("close", DIM, 12)));
         close.set_tooltip_text(Some("Close tab (Ctrl+W)"));
         close.set_focus_on_click(false);
         let icon = image("globe", DIM, 16);
-        let body = row(8, "kev-tab");
+        let text = row(6, "kev-tab-text");
+        text.pack_start(&title, true, true, 0);
+        text.pack_start(&close, false, false, 0);
+        // Slides open when the tab is selected (see `select`)
+        let details = slide();
+        details.add(&text);
+        let body = row(0, "kev-tab");
         body.pack_start(&icon, false, false, 0);
-        body.pack_start(&title, true, true, 0);
-        body.pack_start(&close, false, false, 0);
-        let header = gtk::EventBox::new();
-        header.add(&body);
-        header.show_all();
-        // Only the tab on screen shows its title and close button (see `select`)
-        for widget in [title.upcast_ref::<gtk::Widget>(), close.upcast_ref()] {
-            widget.set_no_show_all(true);
-            widget.hide();
-        }
+        body.pack_start(&details, false, false, 0);
         body.set_tooltip_text(Some("New tab"));
+        let click = gtk::EventBox::new();
+        click.add(&body);
+        let header = slide();
+        header.add(&click);
+        header.show_all();
 
         let (ui, clicked) = (self.clone(), page.clone());
-        header.connect_button_press_event(move |_, event| {
+        click.connect_button_press_event(move |_, event| {
             match event.button() {
                 1 => ui.select_page(&clicked),
                 2 => ui.close_tab(&clicked), // middle click
@@ -404,7 +435,7 @@ impl Ui {
             Some(picture) => set_picture(&icon, &picture, 16),
             None => icon.set_from_surface(image("globe", DIM, 16).surface().as_ref()),
         });
-        self.connect_view(view, title.clone());
+        self.connect_view(view, title, body.clone());
 
         page.show_all();
         self.stack.add(page);
@@ -416,10 +447,9 @@ impl Ui {
                 asleep: false,
                 page: page.clone(),
                 view: view.clone(),
-                header,
+                header: header.clone(),
                 body,
-                title,
-                close,
+                details,
             });
             list.len() - 1
         };
@@ -427,16 +457,16 @@ impl Ui {
         if switch {
             self.select(index);
         }
+        // After the first layout, so that the tab slides in
+        glib::idle_add_local_once(move || header.set_reveal_child(true));
     }
 
-    fn connect_view(&self, view: &webkit2gtk::WebView, title: gtk::Label) {
+    fn connect_view(&self, view: &webkit2gtk::WebView, title: gtk::Label, tab: gtk::Box) {
         let ui = self.clone();
         view.connect_title_notify(move |view| {
             let text = view.title().unwrap_or_default();
             title.set_text(if text.is_empty() { "New tab" } else { &text });
-            if let Some(tab) = title.parent() {
-                tab.set_tooltip_text(Some(if text.is_empty() { "New tab" } else { &text }));
-            }
+            tab.set_tooltip_text(Some(if text.is_empty() { "New tab" } else { &text }));
             if ui.is_current(view) {
                 ui.sync_buttons();
             }
@@ -526,10 +556,7 @@ impl Ui {
                     // The warning page may only allow a site, not change settings
                     let page = view.uri().unwrap_or_default();
                     if let Some((key, value)) = pages::parse_action(&target, &ui.token)
-                        && (page.starts_with("kev://settings")
-                            || (page.starts_with("kev://blocked") && key == "allow")
-                            || (page.starts_with("kev://offline") && key.starts_with("offline_"))
-                            || (page.starts_with("kev://search") && key == "search_open"))
+                        && allowed_action(&page, &key, &value)
                     {
                         ui.change_setting(&key, &value);
                     }
@@ -609,8 +636,7 @@ impl Ui {
             for (number, tab) in list.iter().enumerate() {
                 let selected = number == index;
                 set_class(&tab.body, "kev-selected", selected);
-                tab.title.set_visible(selected);
-                tab.close.set_visible(selected);
+                tab.details.set_reveal_child(selected);
             }
             self.stack.set_visible_child(&list[index].page);
         }
@@ -741,7 +767,10 @@ impl Ui {
                 closed.remove(0);
             }
         }
-        self.tab_bar.remove(&tab.header);
+        // Slide the tab shut, then take it away
+        tab.header.set_reveal_child(false);
+        let (bar, header) = (self.tab_bar.clone(), tab.header.clone());
+        glib::timeout_add_local_once(SLIDE, move || bar.remove(&header));
         self.stack.remove(&tab.page);
         self.save_session();
         // SAFETY: the tab is gone and nothing uses this widget again.
@@ -813,6 +842,22 @@ impl Ui {
                 controller.search_previous();
             }
         }
+    }
+}
+
+/// Each built-in page may only send its own kind of link.
+fn allowed_action(page: &str, key: &str, value: &str) -> bool {
+    let offline = key.starts_with("offline_");
+    if page.starts_with("kev://settings") {
+        !offline && !matches!(key, "open" | "folder" | "allow" | "search_open")
+    } else if page.starts_with("kev://downloads") {
+        matches!(key, "open" | "folder") || (key == "clear" && value == "downloads")
+    } else if page.starts_with("kev://offline") {
+        offline
+    } else if page.starts_with("kev://search") {
+        key == "search_open"
+    } else {
+        page.starts_with("kev://blocked") && key == "allow"
     }
 }
 

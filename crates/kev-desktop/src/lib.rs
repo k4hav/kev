@@ -29,7 +29,7 @@ const SHORTCUTS: &str = "(() => {
   addEventListener('keydown', e => {
     if (!send || !e.isTrusted || !(e.ctrlKey || e.metaKey)) return;
     const name = { t: 'new', w: 'close-current', l: 'focus', d: 'bookmark', r: 'reload',
-      h: 'history', ',': 'settings', '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out',
+      h: 'history', j: 'downloads', ',': 'settings', '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out',
       '0': 'zoom-reset' }[e.key.toLowerCase()];
     if (name) { e.preventDefault(); send('TOKEN ' + name); }
   }, true);
@@ -45,6 +45,10 @@ enum Message {
     Open(String),
     /// Load another address instead, in the given tab.
     Replace(u32, String),
+    /// A new wallpaper from the settings page, as base64.
+    Wallpaper(String),
+    /// A download started or ended.
+    Downloads,
 }
 
 struct Tab {
@@ -101,6 +105,7 @@ fn toolbar_html() -> String {
         "shield-off",
         "history",
         "settings",
+        "download",
     ];
     let icons: serde_json::Map<String, Value> = names
         .iter()
@@ -167,6 +172,7 @@ impl Browser {
             "bookmarked": self.store.is_bookmarked(&tab.url),
             "blocking": self.store.blocking(&tab.url),
             "accent": self.store.settings().colors().primary,
+            "downloading": self.store.downloading(),
         });
         let _ = self.toolbar.evaluate_script(&format!("render({state})"));
         window.set_title(if tab.title.is_empty() {
@@ -197,6 +203,9 @@ impl Browser {
             self.proxy.clone(),
         );
         let secret = self.token.clone();
+        let (started, completed) = (self.store.clone(), self.store.clone());
+        let (p6, p7) = (self.proxy.clone(), self.proxy.clone());
+        let danger = self.guard.clone();
         let (guard, settings) = (self.guard.clone(), self.store.clone());
         let url = &match self.guard.check(url, &self.store.settings()) {
             Verdict::Allow => url.to_string(),
@@ -206,6 +215,13 @@ impl Browser {
             .with_bounds(bounds)
             .with_custom_protocol("kev".into(), move |_, request| {
                 let address = from_engine(&request.uri().to_string());
+                if address.starts_with("kev://wallpaper") {
+                    let picture = std::fs::read(store.wallpaper()).unwrap_or_default();
+                    return http::Response::builder()
+                        .header("Content-Type", "image/jpeg")
+                        .body(Cow::Owned(picture))
+                        .unwrap_or_default();
+                }
                 let html = pages::render(&address, &store, &token, BLOCKER_NOTE);
                 http::Response::builder()
                     .header("Content-Type", "text/html; charset=utf-8")
@@ -217,7 +233,10 @@ impl Browser {
                 if let Some((token, name)) = request.body().split_once(' ')
                     && token == secret
                 {
-                    let _ = p1.send_event(Message::Command(name.into(), String::new()));
+                    let _ = p1.send_event(match name.strip_prefix("wallpaper:") {
+                        Some(picture) => Message::Wallpaper(picture.into()),
+                        None => Message::Command(name.into(), String::new()),
+                    });
                 }
             })
             .with_navigation_handler(move |url| {
@@ -241,6 +260,22 @@ impl Browser {
                 if matches!(event, PageLoadEvent::Finished | PageLoadEvent::Started) {
                     let _ = p4.send_event(Message::Loaded(id, from_engine(&url)));
                 }
+            })
+            .with_download_started_handler(move |url, path| {
+                // Nothing is saved from a site on the danger lists
+                if let Verdict::Block(page) = danger.check(&url, &started.settings())
+                    && (page.contains("why=phishing") || page.contains("why=malware"))
+                {
+                    eprintln!("kev: blocked a download from {url}");
+                    return false;
+                }
+                started.add_download(&url, path);
+                let _ = p6.send_event(Message::Downloads);
+                true
+            })
+            .with_download_completed_handler(move |url, _, ok| {
+                completed.finish_download_url(&url, ok);
+                let _ = p7.send_event(Message::Downloads);
             })
             .with_new_window_req_handler(move |url, _| {
                 let _ = p5.send_event(Message::Open(url));
@@ -289,6 +324,23 @@ impl Browser {
         }
     }
 
+    fn set_wallpaper(&mut self, picture: &str) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        if tab.url != "kev://settings" {
+            return;
+        }
+        let Some(bytes) = pages::from_base64(picture) else {
+            return;
+        };
+        let _ = std::fs::create_dir_all(self.store.data_dir());
+        if std::fs::write(self.store.wallpaper(), bytes).is_ok() {
+            self.store.set("background", "picture");
+            let _ = tab.view.evaluate_script("location.reload()");
+        }
+    }
+
     /// Returns false when the window should close.
     fn command(&mut self, window: &Window, name: &str, arg: &str) -> bool {
         let id: Option<u32> = arg.parse().ok();
@@ -328,6 +380,7 @@ impl Browser {
             }
             "home" => self.load(HOME_PAGE),
             "history" => self.load("kev://history"),
+            "downloads" => self.load("kev://downloads"),
             "settings" => self.load("kev://settings"),
             "go" => {
                 let search = self.store.settings().search_url();
@@ -369,7 +422,10 @@ impl Browser {
             return;
         };
         let warning = tab.url.starts_with("kev://blocked") && key == "allow";
-        if tab.url != "kev://settings" && !warning {
+        let list = tab.url == "kev://downloads"
+            && (key == "folder" || (key == "clear" && value == "downloads"));
+        let settings = tab.url == "kev://settings" && key != "folder" && key != "allow";
+        if !settings && !list && !warning {
             return;
         }
         if warning {
@@ -381,9 +437,34 @@ impl Browser {
         match (key.as_str(), value.as_str()) {
             ("clear", "history") => self.store.clear_history(),
             ("clear", "data") => drop(tab.view.clear_all_browsing_data()),
+            ("clear", "downloads") => self.store.clear_downloads(),
+            ("folder", id) => {
+                let list = self.store.downloads();
+                if let Some(download) = list.iter().find(|d| d.id.to_string() == id) {
+                    reveal(&download.path);
+                }
+            }
             _ => self.store.set(&key, &value),
         }
         let _ = tab.view.evaluate_script("location.reload()");
+    }
+}
+
+/// Shows a downloaded file in the system's file manager.
+fn reveal(path: &std::path::Path) {
+    let mut command;
+    if cfg!(windows) {
+        command = std::process::Command::new("explorer");
+        command.arg("/select,").arg(path);
+    } else if cfg!(target_os = "macos") {
+        command = std::process::Command::new("open");
+        command.arg("-R").arg(path);
+    } else {
+        command = std::process::Command::new("xdg-open");
+        command.arg(path.parent().unwrap_or(path));
+    }
+    if let Err(error) = command.spawn() {
+        eprintln!("kev: cannot open the folder: {error}");
     }
 }
 
@@ -396,6 +477,7 @@ pub fn run(input: Option<String>, folder: PathBuf) -> Result<(), Box<dyn std::er
         .build(&event_loop)?;
 
     let store = Store::new(folder.clone(), folder.join("data"));
+    store.stop_downloads();
     let proxy = event_loop.create_proxy();
     let toolbar_proxy = proxy.clone();
     let toolbar = WebViewBuilder::new()
@@ -457,6 +539,9 @@ pub fn run(input: Option<String>, folder: PathBuf) -> Result<(), Box<dyn std::er
                             tab.url = url;
                         }
                     }
+                    Message::Wallpaper(picture) => browser.set_wallpaper(&picture),
+                    // The refresh below updates the toolbar
+                    Message::Downloads => {}
                     Message::Open(url) => {
                         if let Err(error) = browser.open(&window, &url) {
                             eprintln!("kev: cannot open a tab: {error}");

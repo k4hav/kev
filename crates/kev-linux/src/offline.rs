@@ -62,9 +62,10 @@ pub fn open(ui: &Ui, view: &webkit2gtk::WebView, id: &str) -> bool {
 
 /// Opens a search result. Files go to their usual app; anything that could
 /// run as a program only has its folder opened.
-pub fn open_result(view: &webkit2gtk::WebView, target: &str) {
+pub fn open_result(ui: &Ui, target: &str) {
     if target.starts_with("http") {
-        view.load_uri(target);
+        // Goes through the same safety checks as any address
+        ui.load(target);
         return;
     }
     let path = std::path::Path::new(target);
@@ -72,7 +73,11 @@ pub fn open_result(view: &webkit2gtk::WebView, target: &str) {
         "txt", "md", "pdf", "png", "jpg", "jpeg", "mp3", "mp4", "mkv", "docx", "odt", "xlsx",
         "pptx", "rs", "c", "cpp", "h", "toml", "json",
     ];
-    let ext = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let ext = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
     let open = match path.parent() {
         Some(folder) if !safe.contains(&ext.as_str()) => folder,
         _ => path,

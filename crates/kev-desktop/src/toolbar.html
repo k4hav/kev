@@ -8,11 +8,16 @@
   #tabs { height: 40px; gap: 6px; background: #08090c; }
   #bar { height: 48px; border-radius: 24px 24px 0 0; }
   #marks { height: 32px; overflow: hidden; }
-  .tab { display: flex; align-items: center; justify-content: center; gap: 8px; width: 40px;
-         min-width: 28px; height: 32px; border-radius: 999px; color: #a9a9b8; background: #ffffff0f;
+  @keyframes grow { from { width: 0; min-width: 0; opacity: 0; } }
+  @keyframes pulse { to { background: var(--p); color: #15161d; border-radius: 12px; } }
+  #download.busy { animation: pulse .7s ease-in-out infinite alternate; }
+  .tab.gone { width: 0 !important; min-width: 0 !important; padding: 0 !important; opacity: 0; }
+  .tab { display: flex; align-items: center; justify-content: center; gap: 8px; width: 34px;
+         animation: grow .22s ease-out; transition: width .22s ease, background .2s, opacity .2s;
+         min-width: 28px; height: 28px; border-radius: 999px; color: #a9a9b8; background: #ffffff0f;
          overflow: hidden; }
   .tab:hover { background: #ffffff22; }
-  .tab.on { width: 200px; min-width: 130px; flex: none; justify-content: flex-start; font-weight: 700;
+  .tab.on { width: 180px; min-width: 130px; flex: none; justify-content: flex-start; font-weight: 700;
             padding: 0 4px 0 12px; color: #ececf1;
             background: color-mix(in srgb, var(--p) 32%, #15161d); }
   .tab img, .tab b { width: 16px; height: 16px; flex: none; }
@@ -24,9 +29,9 @@
   button:hover { background: #ffffff1c; }
   button:active { border-radius: 10px; }
   #bar > button { background: #ffffff0f; }
-  .tab button { width: 24px; height: 24px; }
+  .tab button { width: 22px; height: 22px; }
   .tab button svg { width: 14px; height: 14px; }
-  #add { width: 32px; height: 32px; background: var(--p); color: #15161d; }
+  #add { width: 28px; height: 28px; background: var(--p); color: #15161d; }
   #add svg [stroke] { stroke: currentColor; }
   svg { width: 20px; height: 20px; }
   #box { flex: 1; display: flex; align-items: center; height: 36px; margin: 0 6px; padding-left: 16px;
@@ -48,6 +53,7 @@
     <button id="star" data-cmd="bookmark" title="Bookmark this page"></button></div>
   <button id="shield" data-cmd="shield" title="Ad blocker for this site"></button>
   <button data-cmd="history" title="History"></button>
+  <button id="download" data-cmd="downloads" title="Downloads"></button>
   <button data-cmd="settings" title="Settings"></button>
 </div>
 <div class="row" id="marks"></div>
@@ -56,7 +62,7 @@
   const send = (cmd, arg) => window.ipc.postMessage(JSON.stringify({ cmd, arg: String(arg ?? '') }));
   const address = document.getElementById('address');
   const names = { back: 'back', forward: 'forward', reload: 'reload', home: 'home',
-                  history: 'history', settings: 'settings' };
+                  history: 'history', settings: 'settings', downloads: 'download' };
   for (const button of document.querySelectorAll('#bar button')) {
     button.innerHTML = ICONS[names[button.dataset.cmd]] || '';
     button.onclick = () => send(button.dataset.cmd);
@@ -75,22 +81,42 @@
     return image;
   }
 
+  // Tabs are kept and updated, so that changes of width are animated
+  const known = new Map();
+  const add = element('button', { id: 'add', title: 'New tab' });
+  add.innerHTML = ICONS.add;
+  add.onclick = () => send('new');
+  document.getElementById('tabs').append(add);
+
+  function renderTabs(list) {
+    for (const [id, box] of known) {
+      if (list.some(tab => tab.id === id)) continue;
+      known.delete(id);
+      box.className = 'tab gone';
+      setTimeout(() => box.remove(), 220);
+    }
+    for (const tab of list) {
+      let box = known.get(tab.id);
+      if (!box) {
+        box = element('div', {});
+        box.onclick = () => send('select', tab.id);
+        known.set(tab.id, box);
+        add.before(box);
+      }
+      box.className = tab.active ? 'tab on' : 'tab';
+      box.title = tab.title;
+      const title = element('span', { textContent: tab.title || 'New tab' });
+      const close = element('button', { innerHTML: ICONS.close });
+      close.onclick = e => { e.stopPropagation(); send('close', tab.id); };
+      box.replaceChildren(siteIcon(tab), ...(tab.active ? [title, close] : []));
+    }
+  }
+
   // Titles come from web pages, so they are only ever set as text
   function render(state) {
     document.documentElement.style.setProperty('--p', state.accent);
-    const tabs = document.getElementById('tabs');
-    tabs.replaceChildren(...state.tabs.map(tab => {
-      const box = element('div', { className: tab.active ? 'tab on' : 'tab', title: tab.title });
-      const close = element('button', { innerHTML: ICONS.close });
-      close.onclick = e => { e.stopPropagation(); send('close', tab.id); };
-      box.onclick = () => send('select', tab.id);
-      box.append(siteIcon(tab));
-      if (tab.active) box.append(element('span', { textContent: tab.title || 'New tab' }), close);
-      return box;
-    }));
-    const add = element('button', { id: 'add', innerHTML: ICONS.add, title: 'New tab' });
-    add.onclick = () => send('new');
-    tabs.append(add);
+    renderTabs(state.tabs);
+    document.getElementById('download').classList.toggle('busy', state.downloading);
 
     if (document.activeElement !== address) address.value = state.url;
     const star = document.getElementById('star');

@@ -102,8 +102,8 @@ impl Store {
         let mut pages = self.saved_pages();
         pages.retain(|page| {
             let text = fs::read_to_string(self.offline_dir().join(format!("{}.txt", page.id)));
-            let all = format!("{} {} {}", page.title, page.url, text.unwrap_or_default())
-                .to_lowercase();
+            let all =
+                format!("{} {} {}", page.title, page.url, text.unwrap_or_default()).to_lowercase();
             words.iter().all(|word| all.contains(word))
         });
         pages

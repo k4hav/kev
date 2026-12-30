@@ -2,10 +2,12 @@
 #![cfg(target_os = "linux")]
 
 mod adblock;
+mod downloads;
 mod offline;
 mod panels;
 mod tabs;
 mod theme;
+mod wallpaper;
 mod widgets;
 
 use gtk::{gdk, gio, glib, prelude::*};
@@ -40,6 +42,7 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
         glib::user_config_dir().join("kev"),
         glib::user_data_dir().join("kev"),
     );
+    store.stop_downloads();
     theme::apply(store.settings().colors());
     // Native GTK widgets: lighter than an HTML toolbar, and web pages cannot touch them
     let ui = Ui::new(vbox, window.gtk_window().clone().upcast(), store);
@@ -128,12 +131,23 @@ fn setup_context(context: &WebContext, ui: &Ui) {
     let (store, token): (Store, Rc<str>) = (ui.store.clone(), ui.token.clone());
     context.register_uri_scheme("kev", move |request| {
         let url = request.uri().unwrap_or_default();
+        // The wallpaper is only for our own pages, not for websites
+        if url.starts_with("kev://wallpaper") {
+            let ours = request.web_view().and_then(|view| view.uri());
+            let picture = std::fs::read(store.wallpaper())
+                .ok()
+                .filter(|_| ours.is_some_and(|page| page.starts_with("kev://")));
+            let picture = picture.unwrap_or_default();
+            let length = picture.len() as i64;
+            let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(picture));
+            request.finish(&stream, length, Some("image/jpeg"));
+            return;
+        }
         let (request, store, token) = (request.clone(), store.clone(), token.to_string());
         glib::spawn_future_local(async move {
             // A computer search takes seconds, so pages are built on another thread
-            let page = gio::spawn_blocking(move || {
-                pages::render(&url, &store, &token, BLOCKER_NOTE)
-            });
+            let page =
+                gio::spawn_blocking(move || pages::render(&url, &store, &token, BLOCKER_NOTE));
             let html = page.await.unwrap_or_default();
             let length = html.len() as i64;
             let bytes = glib::Bytes::from_owned(html.into_bytes());
@@ -141,6 +155,8 @@ fn setup_context(context: &WebContext, ui: &Ui) {
             request.finish(&stream, length, Some("text/html"));
         });
     });
+
+    downloads::track(context, ui);
 
     // A smaller in-memory cache than the default for web browsers
     context.set_cache_model(CacheModel::DocumentBrowser);
@@ -192,6 +208,7 @@ fn shortcuts(ui: &Ui) {
             k::o | k::O if ctrl => u.load("kev://offline"),
             k::k | k::K if ctrl => u.load("kev://search"),
             k::h | k::H if ctrl => u.load("kev://history"),
+            k::j | k::J if ctrl => u.load("kev://downloads"),
             k::comma if ctrl => u.load("kev://settings"),
             k::plus | k::equal | k::KP_Add if ctrl => u.zoom(0.1),
             k::minus | k::KP_Subtract if ctrl => u.zoom(-0.1),

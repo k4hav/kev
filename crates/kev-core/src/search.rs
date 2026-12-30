@@ -43,7 +43,11 @@ fn web_hit(url: &str, title: &str) -> Hit {
 
 fn file_hit(path: &Path, detail: String) -> Hit {
     Hit {
-        title: path.file_name().unwrap_or_default().to_string_lossy().into(),
+        title: path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into(),
         detail,
         target: path.to_str().map(String::from),
     }
@@ -58,12 +62,23 @@ pub fn search(store: &Store, query: &str) -> Vec<(&'static str, Vec<Hit>)> {
     if words.is_empty() {
         return Vec::new();
     }
-    let (files, shots) = files(store, &home, &words);
+    let settings = store.settings();
+    let (files, shots) = files(store, &home, &words, settings.search_images);
     vec![
         ("Files", files),
         ("Screenshots and images", shots),
-        ("Terminal commands", commands(&home, &words)),
-        ("Browser history", browsing(store, &home, &words)),
+        (
+            "Terminal commands",
+            if settings.search_commands {
+                commands(&home, &words)
+            } else {
+                Vec::new()
+            },
+        ),
+        (
+            "Browser history",
+            browsing(store, &home, &words, settings.search_brave),
+        ),
     ]
 }
 
@@ -106,7 +121,7 @@ fn commands(home: &Path, words: &[String]) -> Vec<Hit> {
 }
 
 /// kev's own history, then Brave's (read with the sqlite3 tool, from a copy).
-fn browsing(store: &Store, home: &Path, words: &[String]) -> Vec<Hit> {
+fn browsing(store: &Store, home: &Path, words: &[String], brave_too: bool) -> Vec<Hit> {
     let mut pages: Vec<(String, String)> = store
         .history()
         .into_iter()
@@ -114,7 +129,7 @@ fn browsing(store: &Store, home: &Path, words: &[String]) -> Vec<Hit> {
         .collect();
     let brave = home.join(".config/BraveSoftware/Brave-Browser/Default/History");
     let copy = store.data_dir().join("brave-history.tmp");
-    if fs::copy(brave, &copy).is_ok() {
+    if brave_too && fs::copy(brave, &copy).is_ok() {
         let output = Command::new("sqlite3")
             .args(["-separator", "\t"])
             .arg(&copy)
@@ -133,14 +148,16 @@ fn browsing(store: &Store, home: &Path, words: &[String]) -> Vec<Hit> {
     let mut seen = HashSet::new();
     pages
         .iter()
-        .filter(|(url, title)| matches(&format!("{title} {url}"), words) && seen.insert(url.clone()))
+        .filter(|(url, title)| {
+            matches(&format!("{title} {url}"), words) && seen.insert(url.clone())
+        })
         .take(PER_GROUP)
         .map(|(url, title)| web_hit(url, title))
         .collect()
 }
 
 /// Walks the home folder (hidden folders are skipped).
-fn files(store: &Store, home: &Path, words: &[String]) -> (Vec<Hit>, Vec<Hit>) {
+fn files(store: &Store, home: &Path, words: &[String], images_too: bool) -> (Vec<Hit>, Vec<Hit>) {
     let start = Instant::now();
     let (mut found, mut images) = (Vec::new(), Vec::new());
     let mut folders = vec![home.to_path_buf()];
@@ -151,7 +168,9 @@ fn files(store: &Store, home: &Path, words: &[String]) -> (Vec<Hit>, Vec<Hit>) {
         next += 1;
         for entry in entries.into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let Ok(kind) = entry.file_type() else { continue };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
             if name.starts_with('.') || name == "target" || name == "node_modules" {
                 continue;
             }
@@ -187,6 +206,9 @@ fn files(store: &Store, home: &Path, words: &[String]) -> (Vec<Hit>, Vec<Hit>) {
                 found.push(file_hit(&path, format!("{line}  ({shown})")));
             }
         }
+    }
+    if !images_too {
+        images.clear();
     }
     (found, screenshots(store, images, words))
 }
