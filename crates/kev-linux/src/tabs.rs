@@ -301,6 +301,22 @@ impl Ui {
             view.load_uri(&url);
             return;
         }
+        match key {
+            "search_open" => {
+                crate::offline::open_result(&view, &decode(value));
+                return;
+            }
+            "offline_open" => {
+                crate::offline::open(self, &view, value);
+                return;
+            }
+            "offline_delete" => {
+                self.store.remove_saved(value);
+                view.reload();
+                return;
+            }
+            _ => {}
+        }
         match (key, value) {
             ("clear", "history") => self.store.clear_history(),
             ("clear", "data") => {
@@ -432,6 +448,19 @@ impl Ui {
                 ui.sync();
             }
         });
+        // No connection: show the saved copy of the page, if there is one
+        let ui = self.clone();
+        view.connect_load_failed(move |view, _, url, error| {
+            if error.matches(webkit2gtk::NetworkError::Cancelled)
+                || error.is::<webkit2gtk::PolicyError>()
+            {
+                return false;
+            }
+            match ui.store.saved_for(url) {
+                Some(page) => crate::offline::open(&ui, view, &page.id),
+                None => false,
+            }
+        });
         let ui = self.clone();
         view.connect_load_changed(move |view, event| {
             match event {
@@ -498,7 +527,9 @@ impl Ui {
                     let page = view.uri().unwrap_or_default();
                     if let Some((key, value)) = pages::parse_action(&target, &ui.token)
                         && (page.starts_with("kev://settings")
-                            || (page.starts_with("kev://blocked") && key == "allow"))
+                            || (page.starts_with("kev://blocked") && key == "allow")
+                            || (page.starts_with("kev://offline") && key.starts_with("offline_"))
+                            || (page.starts_with("kev://search") && key == "search_open"))
                     {
                         ui.change_setting(&key, &value);
                     }

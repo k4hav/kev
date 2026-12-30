@@ -93,7 +93,7 @@ fn address_bar(ui: &Ui) {
     });
 }
 
-fn popover(anchor: &gtk::Button) -> (gtk::Popover, gtk::Box) {
+pub(crate) fn popover(anchor: &gtk::Button) -> (gtk::Popover, gtk::Box) {
     let popover = gtk::Popover::new(Some(anchor));
     popover.set_position(gtk::PositionType::Bottom);
     let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -108,7 +108,7 @@ fn popover(anchor: &gtk::Button) -> (gtk::Popover, gtk::Box) {
     (popover, content)
 }
 
-fn label(text: &str, class: &str) -> gtk::Label {
+pub(crate) fn label(text: &str, class: &str) -> gtk::Label {
     let label = gtk::Label::new(Some(text));
     label.set_xalign(0.0);
     label.style_context().add_class(class);
@@ -203,6 +203,9 @@ fn menu_panel(ui: &Ui) {
         Ui::reopen_tab,
     );
     line();
+    item("add", "Save page offline", "Ctrl+S", crate::offline::save);
+    item("search", "Search this computer", "Ctrl+K", |u| u.load("kev://search"));
+    item("history", "Offline pages", "Ctrl+O", |u| u.load("kev://offline"));
     item("history", "History", "Ctrl+H", |u| u.load("kev://history"));
     item("search", "Find in page", "Ctrl+F", Ui::show_find);
     item("add", "Zoom in", "Ctrl +", |u| u.zoom(0.1));

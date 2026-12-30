@@ -2,6 +2,7 @@
 #![cfg(target_os = "linux")]
 
 mod adblock;
+mod offline;
 mod panels;
 mod tabs;
 mod theme;
@@ -127,11 +128,18 @@ fn setup_context(context: &WebContext, ui: &Ui) {
     let (store, token): (Store, Rc<str>) = (ui.store.clone(), ui.token.clone());
     context.register_uri_scheme("kev", move |request| {
         let url = request.uri().unwrap_or_default();
-        let html = pages::render(&url, &store, &token, BLOCKER_NOTE);
-        let length = html.len() as i64;
-        let bytes = glib::Bytes::from_owned(html.into_bytes());
-        let stream = gio::MemoryInputStream::from_bytes(&bytes);
-        request.finish(&stream, length, Some("text/html"));
+        let (request, store, token) = (request.clone(), store.clone(), token.to_string());
+        glib::spawn_future_local(async move {
+            // A computer search takes seconds, so pages are built on another thread
+            let page = gio::spawn_blocking(move || {
+                pages::render(&url, &store, &token, BLOCKER_NOTE)
+            });
+            let html = page.await.unwrap_or_default();
+            let length = html.len() as i64;
+            let bytes = glib::Bytes::from_owned(html.into_bytes());
+            let stream = gio::MemoryInputStream::from_bytes(&bytes);
+            request.finish(&stream, length, Some("text/html"));
+        });
     });
 
     // A smaller in-memory cache than the default for web browsers
@@ -180,6 +188,9 @@ fn shortcuts(ui: &Ui) {
             k::F5 => u.reload.clicked(),
             k::d | k::D if ctrl => u.toggle_bookmark(),
             k::f | k::F if ctrl => u.show_find(),
+            k::s | k::S if ctrl => offline::save(&u),
+            k::o | k::O if ctrl => u.load("kev://offline"),
+            k::k | k::K if ctrl => u.load("kev://search"),
             k::h | k::H if ctrl => u.load("kev://history"),
             k::comma if ctrl => u.load("kev://settings"),
             k::plus | k::equal | k::KP_Add if ctrl => u.zoom(0.1),

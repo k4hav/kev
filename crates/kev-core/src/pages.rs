@@ -140,11 +140,96 @@ pub fn render(url: &str, store: &Store, token: &str, note: &str) -> String {
     if let Some((_, query)) = url.split_once("kev://blocked") {
         return blocked(&settings, query, token);
     }
+    if let Some(rest) = url.strip_prefix("kev://search") {
+        let query = rest.split_once("q=").map_or("", |(_, q)| q);
+        let query = decode(&query.replace('+', " "));
+        return computer(store, &settings, token, &query);
+    }
+    if let Some(rest) = url.strip_prefix("kev://offline") {
+        let query = rest.split_once("q=").map_or("", |(_, q)| q);
+        let query = decode(&query.replace('+', " "));
+        return offline(store, &settings, token, &query);
+    }
     match url.trim_end_matches('/') {
         "kev://history" => history(store, &settings),
         "kev://settings" => settings_page(&settings, token, note),
         _ => home(store, &settings),
     }
+}
+
+/// Search over files, screenshots, commands and history on this computer.
+fn computer(store: &Store, settings: &Settings, token: &str, query: &str) -> String {
+    let mut results = String::new();
+    for (heading, hits) in crate::search::search(store, query) {
+        if hits.is_empty() {
+            continue;
+        }
+        results.push_str(&format!("<h2>{heading}</h2><div class=card>"));
+        for hit in hits {
+            let text = format!(
+                "<div>{}<small>{}</small></div>",
+                escape(&hit.title),
+                escape(&hit.detail)
+            );
+            results.push_str(&match hit.target {
+                Some(target) => format!(
+                    "<a class=row href=\"kev://set?token={token}&key=search_open&value={}\">{text}</a>",
+                    crate::safety::encode(&target)
+                ),
+                None => format!("<div class=row>{text}</div>"),
+            });
+        }
+        results.push_str("</div>");
+    }
+    if results.is_empty() && !query.is_empty() {
+        results = "<h2>No results</h2>".into();
+    }
+    let body = format!(
+        "<main><h1>Search this computer</h1><form action=\"kev://search\">\
+         <input name=q placeholder=\"Files, screenshots, commands, history\" value=\"{}\" autofocus autocomplete=off></form>\
+         {results}</main>",
+        escape(query)
+    );
+    shell("Computer search", settings, &body)
+}
+
+/// Saved pages, with a search box for offline and online search.
+fn offline(store: &Store, settings: &Settings, token: &str, query: &str) -> String {
+    let rows: String = store
+        .search_saved(query)
+        .iter()
+        .map(|page| {
+            format!(
+                "<div class=row><div>{}<small>{}</small></div><div class=chips>\
+                 <a class=chip href=\"kev://set?token={token}&key=offline_open&value={id}\">Open</a>\
+                 <a class=chip href=\"kev://set?token={token}&key=offline_delete&value={id}\">Delete</a></div></div>",
+                escape(&page.title),
+                escape(&page.url),
+                id = escape(&page.id),
+            )
+        })
+        .collect();
+    let rows = if rows.is_empty() {
+        "<div class=row><div>Nothing here yet<small>Press Ctrl+S on a page to save it</small></div></div>".into()
+    } else {
+        rows
+    };
+    let online = if query.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<h2>Online</h2><div class=chips><a class=chip href=\"{}{}\">Search the web for this</a></div>",
+            settings.search_url(),
+            crate::safety::encode(query)
+        )
+    };
+    let body = format!(
+        "<main><h1>Offline pages</h1><form action=\"kev://offline\">\
+         <input name=q placeholder=\"Search saved pages\" value=\"{}\" autocomplete=off></form>\
+         <h2>Saved</h2><div class=card>{rows}</div>{online}</main>",
+        escape(query)
+    );
+    shell("Offline pages", settings, &body)
 }
 
 /// The warning shown instead of a dangerous page.
