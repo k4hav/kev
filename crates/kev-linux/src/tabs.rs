@@ -38,8 +38,10 @@ struct Tab {
     view: webkit2gtk::WebView,
     header: gtk::Revealer,
     body: gtk::Box,
-    /// The title and close button, shown on the active tab only.
+    /// Holds the title and close button. Fully open on the active tab; a tab
+    /// under the pointer opens far enough for its close button.
     details: gtk::Revealer,
+    title: gtk::Label,
     last_used: Instant,
     asleep: bool,
 }
@@ -418,6 +420,10 @@ impl Ui {
         let header = slide();
         header.add(&click);
         header.show_all();
+        // Only the active tab shows its title (see `select`)
+        title.set_no_show_all(true);
+        title.hide();
+        self.grow_on_hover(&click, &details, page.clone());
 
         let (ui, clicked) = (self.clone(), page.clone());
         click.connect_button_press_event(move |_, event| {
@@ -435,7 +441,7 @@ impl Ui {
             Some(picture) => set_picture(&icon, &picture, 16),
             None => icon.set_from_surface(image("globe", DIM, 16).surface().as_ref()),
         });
-        self.connect_view(view, title, body.clone());
+        self.connect_view(view, title.clone(), body.clone());
 
         page.show_all();
         self.stack.add(page);
@@ -450,6 +456,7 @@ impl Ui {
                 header: header.clone(),
                 body,
                 details,
+                title,
             });
             list.len() - 1
         };
@@ -459,6 +466,26 @@ impl Ui {
         }
         // After the first layout, so that the tab slides in
         glib::idle_add_local_once(move || header.set_reveal_child(true));
+    }
+
+    /// Makes a background tab bigger while the pointer is on it, so that it can
+    /// be closed. It grows only a little, so the other tabs hardly move.
+    fn grow_on_hover(&self, tab: &gtk::EventBox, details: &gtk::Revealer, page: gtk::Box) {
+        tab.add_events(gdk::EventMask::ENTER_NOTIFY_MASK | gdk::EventMask::LEAVE_NOTIFY_MASK);
+        let opened = details.clone();
+        tab.connect_enter_notify_event(move |_, _| {
+            opened.set_reveal_child(true);
+            glib::Propagation::Proceed
+        });
+        let (ui, details) = (self.clone(), details.clone());
+        tab.connect_leave_notify_event(move |_, event| {
+            // Moving onto the close button is not leaving the tab
+            if event.detail() != gdk::NotifyType::Inferior {
+                let active = ui.index_of(&page) == Some(ui.active.get());
+                details.set_reveal_child(active);
+            }
+            glib::Propagation::Proceed
+        });
     }
 
     fn connect_view(&self, view: &webkit2gtk::WebView, title: gtk::Label, tab: gtk::Box) {
@@ -636,6 +663,7 @@ impl Ui {
             for (number, tab) in list.iter().enumerate() {
                 let selected = number == index;
                 set_class(&tab.body, "kev-selected", selected);
+                tab.title.set_visible(selected);
                 tab.details.set_reveal_child(selected);
             }
             self.stack.set_visible_child(&list[index].page);

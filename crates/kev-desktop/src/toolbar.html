@@ -17,6 +17,9 @@
          min-width: 28px; height: 28px; border-radius: 999px; color: #a9a9b8; background: #ffffff0f;
          overflow: hidden; }
   .tab:hover { background: #ffffff22; }
+  .tab:not(.on) button { display: none; }
+  .tab:not(.on):hover { width: 62px; min-width: 62px; }
+  .tab:not(.on):hover button { display: grid; }
   .tab.on { width: 180px; min-width: 130px; flex: none; justify-content: flex-start; font-weight: 700;
             padding: 0 4px 0 12px; color: #ececf1;
             background: color-mix(in srgb, var(--p) 32%, #15161d); }
@@ -108,7 +111,7 @@
       const title = element('span', { textContent: tab.title || 'New tab' });
       const close = element('button', { innerHTML: ICONS.close });
       close.onclick = e => { e.stopPropagation(); send('close', tab.id); };
-      box.replaceChildren(siteIcon(tab), ...(tab.active ? [title, close] : []));
+      box.replaceChildren(siteIcon(tab), ...(tab.active ? [title] : []), close);
     }
   }
 
