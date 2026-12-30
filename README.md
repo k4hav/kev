@@ -20,7 +20,7 @@ Inspired by the need for a simpler and more resource-efficient alternative to tr
 
 The long-term goal is to create a browser that feels fast, stays lightweight, and gives users more control over their browsing experience.
 
-## Project Status
+
 ## Project Status
 
 **Kev is currently in its early stages of development. The developer is also busy completing their academic syllabus, so development is progressing a little slowly for now.**
