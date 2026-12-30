@@ -155,6 +155,7 @@ impl Blocker {
         if parts.is_empty() {
             let _ = std::fs::write(count_file(), saved.len().to_string());
             self.set_filters(saved);
+            release_memory();
             self.finish(&format!("{count} blocking rules active"));
             eprintln!("kev: ad blocker ready ({count} rules)");
             return;
@@ -191,6 +192,19 @@ impl Blocker {
 
     fn set_status(&self, status: &str) {
         *self.0.status.borrow_mut() = status.to_string();
+    }
+}
+
+/// Building the rules needs a lot of memory for a moment. glibc keeps freed
+/// memory for later, so ask it to hand it back to the system.
+fn release_memory() {
+    #[cfg(target_env = "gnu")]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        // SAFETY: malloc_trim only returns unused heap pages to the system.
+        unsafe { malloc_trim(0) };
     }
 }
 

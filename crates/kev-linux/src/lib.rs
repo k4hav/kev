@@ -8,7 +8,7 @@ mod theme;
 mod widgets;
 
 use gtk::{gdk, gio, glib, prelude::*};
-use kev_core::{pages, store::Store};
+use kev_core::{pages, safety::Verdict, store::Store};
 use std::{path::PathBuf, rc::Rc};
 use tao::{
     event::{Event, WindowEvent},
@@ -17,8 +17,8 @@ use tao::{
     window::WindowBuilder,
 };
 use webkit2gtk::{
-    CacheModel, CookieManagerExt, CookiePersistentStorage, URISchemeRequestExt, WebContext,
-    WebContextExt, WebViewExt,
+    CacheModel, CookieAcceptPolicy, CookieManagerExt, CookiePersistentStorage, URISchemeRequestExt,
+    WebContext, WebContextExt, WebViewExt, WebsiteDataManagerExt,
 };
 use wry::{WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
@@ -44,8 +44,17 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
     let ui = Ui::new(vbox, window.gtk_window().clone().upcast(), store);
 
     let first_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let downloads = ui.clone();
     let webview = WebViewBuilder::new()
-        .with_download_started_handler(|_, path| {
+        .with_download_started_handler(move |url, path| {
+            // Nothing is saved from a site on the danger lists
+            let settings = downloads.store.settings();
+            if let Verdict::Block(page) = downloads.guard.check(&url, &settings)
+                && (page.contains("why=phishing") || page.contains("why=malware"))
+            {
+                eprintln!("kev: blocked a download from {url}");
+                return false;
+            }
             download_target(path);
             true
         })
@@ -74,7 +83,7 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
     let u = ui.clone();
     ui.blocker.clone().start(move || {
         u.refresh_blocking(&first);
-        first.load_uri(&start[0]);
+        u.visit(&first, &start[0]);
         for url in &start[1..] {
             u.open(url, false);
         }
@@ -136,7 +145,22 @@ fn setup_context(context: &WebContext, ui: &Ui) {
     ) {
         cookies.set_persistent_storage(path, CookiePersistentStorage::Sqlite);
     }
+    apply_privacy(context, ui.store.settings().third_party_cookies);
     context.set_favicon_database_directory(data.join("favicons").to_str());
+}
+
+/// Blocks cookies from other sites and WebKit's cross-site tracking.
+fn apply_privacy(context: &WebContext, block: bool) {
+    if let Some(cookies) = context.cookie_manager() {
+        cookies.set_accept_policy(if block {
+            CookieAcceptPolicy::NoThirdParty
+        } else {
+            CookieAcceptPolicy::Always
+        });
+    }
+    if let Some(manager) = context.website_data_manager() {
+        manager.set_itp_enabled(block);
+    }
 }
 
 fn shortcuts(ui: &Ui) {

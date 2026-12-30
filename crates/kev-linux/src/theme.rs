@@ -1,51 +1,64 @@
-//! Material 3 (dark) theme for the whole window.
+//! Material 3 Expressive (dark) theme for the whole window.
 
 use gtk::{gdk, glib, prelude::*};
 use kev_core::store::Accent;
 
 const STYLE: &str = "
 window, .kev-tabs { background: @surface; color: @on_surface; }
-.kev-tabs { padding: 8px 10px 0; }
+.kev-tabs { padding: 7px 10px; }
 .kev-toolbar, .kev-bookmarks, .kev-find { background: @container; color: @on_surface; }
-.kev-toolbar { padding: 6px 10px; border-top: 1px solid @line; }
-.kev-bookmarks { padding: 0 12px 6px; }
-.kev-find { padding: 6px 10px; border-top: 1px solid @line; }
+.kev-toolbar { padding: 7px 10px; border-radius: 24px 24px 0 0; }
+.kev-bookmarks { padding: 0 12px 8px; }
+.kev-find { padding: 8px 10px; }
 
+/* Shapes are round at rest and morph to a squarer shape while pressed, with a spring */
+button.kev-icon, .kev-bookmarks button, .kev-tab, .kev-tab button, popover button {
+  transition: all 250ms cubic-bezier(0.34, 1.56, 0.64, 1); }
 button.kev-icon, .kev-bookmarks button, .kev-tab button, popover button {
   background: transparent; background-image: none; color: @on_surface; border: none;
   box-shadow: none; text-shadow: none; outline: none; -gtk-icon-shadow: none; }
-button.kev-icon { border-radius: 999px; min-width: 40px; min-height: 40px; padding: 0; }
-button.kev-icon:hover { background: alpha(@on_surface, 0.08); }
-button.kev-icon:active { background: alpha(@on_surface, 0.16); }
+button.kev-icon { border-radius: 20px; min-width: 40px; min-height: 40px; padding: 0;
+  background: alpha(white, 0.06); }
+button.kev-icon:hover { background: alpha(@primary, 0.18); }
+button.kev-icon:active { border-radius: 12px; background: @primary_container; }
 button.kev-icon:disabled { opacity: 0.35; background: transparent; }
 
-.kev-toolbar entry, .kev-find entry { background: alpha(white, 0.04); color: @on_surface;
-  caret-color: @primary; border: 1px solid @line; box-shadow: none; border-radius: 999px;
-  min-height: 36px; padding: 0 12px; }
-.kev-toolbar entry:hover { background: alpha(white, 0.07); }
+.kev-toolbar entry, .kev-find entry { background: alpha(white, 0.07); color: @on_surface;
+  caret-color: @primary; border: 2px solid transparent; box-shadow: none; border-radius: 999px;
+  min-height: 38px; padding: 0 14px; transition: all 200ms ease; }
+.kev-toolbar entry:hover { background: alpha(white, 0.1); }
 .kev-toolbar entry:focus, .kev-find entry:focus { border-color: @primary; }
 .kev-toolbar entry image { margin: 0 6px; }
-.kev-toolbar entry progress { border: none; border-bottom: 2px solid @primary; background: none;
-  margin: 0 16px; }
+.kev-toolbar entry progress { border: none; border-bottom: 3px solid @primary; background: none;
+  margin: 0 18px; }
 selection, entry selection { background: @primary_container; color: @on_surface; }
 
-.kev-tab { border-radius: 14px 14px 0 0; padding: 6px 6px 6px 14px; color: @on_variant;
-  border: 1px solid transparent; border-bottom: none; }
-.kev-tab:hover { background: alpha(white, 0.05); }
-.kev-tab.kev-selected { background: @container; color: @on_surface; border-color: @line; }
+.kev-tab { border-radius: 999px; min-height: 32px; min-width: 16px; padding: 0 12px;
+  color: @on_variant; background: alpha(white, 0.06); }
+.kev-tab:hover { background: alpha(@primary, 0.18); }
+.kev-tab.kev-selected { padding: 0 4px 0 12px; color: @on_surface;
+  background: @primary_container; font-weight: bold; }
 .kev-tab button { border-radius: 999px; min-width: 24px; min-height: 24px; padding: 0; }
 .kev-tab button:hover { background: alpha(@on_surface, 0.14); }
-.kev-tabs button.kev-icon { margin: 0 6px 2px; min-width: 32px; min-height: 32px; }
+.kev-tab button:active { border-radius: 8px; }
+.kev-tabs button.kev-icon { margin: 0 6px; min-width: 32px; min-height: 32px; border-radius: 16px;
+  background: @primary; }
+.kev-tabs button.kev-icon:hover { background: alpha(@primary, 0.85); }
+.kev-tabs button.kev-icon:active { border-radius: 10px; }
 
-.kev-bookmarks button { border-radius: 999px; padding: 4px 12px; color: @on_variant; }
-.kev-bookmarks button:hover { background: alpha(@on_surface, 0.08); color: @on_surface; }
+.kev-bookmarks button { border-radius: 999px; padding: 4px 14px; margin-right: 4px;
+  color: @on_variant; background: alpha(white, 0.06); }
+.kev-bookmarks button:hover { background: alpha(@primary, 0.18); color: @on_surface; }
+.kev-bookmarks button:active { border-radius: 10px; background: @primary_container; }
 
 popover, popover.background { background: @container_high; color: @on_surface;
-  border: 1px solid @outline; border-radius: 20px; box-shadow: none; padding: 6px; }
-popover button { border-radius: 12px; padding: 9px 12px; }
-popover button:hover { background: alpha(@on_surface, 0.08); }
-popover separator { background: @outline; margin: 4px 8px; }
-popover .kev-heading { font-size: 1.15em; font-weight: bold; }
+  border: 1px solid @outline; border-radius: 28px; box-shadow: none; padding: 8px; }
+popover button { border-radius: 999px; padding: 10px 14px; }
+popover button:hover { background: alpha(@primary, 0.16); }
+popover button:active { border-radius: 14px; background: @primary_container; }
+popover button.kev-filled { background: @primary; color: @on_primary; font-weight: bold; }
+popover separator { background: @outline; margin: 4px 12px; }
+popover .kev-heading { font-size: 1.25em; font-weight: bold; }
 popover .kev-dim { color: @on_variant; }
 switch { background: @outline; border: none; border-radius: 999px; box-shadow: none; }
 switch:checked { background: @primary; }

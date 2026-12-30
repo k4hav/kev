@@ -1,6 +1,7 @@
 //! Logic shared by every platform. No OS-specific code here.
 
 pub mod pages;
+pub mod safety;
 pub mod store;
 
 use std::net::Ipv4Addr;

@@ -5,6 +5,7 @@
 
 use kev_core::{
     HOME_PAGE, pages,
+    safety::{Guard, Verdict, decode},
     store::{Store, host_of},
 };
 use serde_json::{Value, json};
@@ -42,6 +43,8 @@ enum Message {
     /// A kev://set link was clicked on the settings page.
     Setting(u32, String),
     Open(String),
+    /// Load another address instead, in the given tab.
+    Replace(u32, String),
 }
 
 struct Tab {
@@ -54,6 +57,7 @@ struct Tab {
 
 struct Browser {
     store: Store,
+    guard: Guard,
     token: String,
     proxy: EventLoopProxy<Message>,
     context: WebContext,
@@ -143,7 +147,7 @@ impl Browser {
             .tabs
             .iter()
             .enumerate()
-            .map(|(i, t)| json!({ "id": t.id, "title": t.title, "active": i == self.active }))
+            .map(|(i, t)| json!({ "id": t.id, "title": t.title, "url": t.url, "active": i == self.active }))
             .collect();
         let bookmarks: Vec<Value> = if self.store.settings().bookmarks_bar {
             let saved = self.store.bookmarks();
@@ -193,6 +197,11 @@ impl Browser {
             self.proxy.clone(),
         );
         let secret = self.token.clone();
+        let (guard, settings) = (self.guard.clone(), self.store.clone());
+        let url = &match self.guard.check(url, &self.store.settings()) {
+            Verdict::Allow => url.to_string(),
+            Verdict::Redirect(other) | Verdict::Block(other) => other,
+        };
         let mut builder = WebViewBuilder::new_with_web_context(&mut self.context)
             .with_bounds(bounds)
             .with_custom_protocol("kev".into(), move |_, request| {
@@ -217,7 +226,13 @@ impl Browser {
                     let _ = p2.send_event(Message::Setting(id, url));
                     return false;
                 }
-                true
+                match guard.check(&url, &settings.settings()) {
+                    Verdict::Allow => true,
+                    Verdict::Redirect(other) | Verdict::Block(other) => {
+                        let _ = p2.send_event(Message::Replace(id, other));
+                        false
+                    }
+                }
             })
             .with_document_title_changed_handler(move |title| {
                 let _ = p3.send_event(Message::Title(id, title));
@@ -264,8 +279,12 @@ impl Browser {
 
     fn load(&mut self, url: &str) {
         if let Some(tab) = self.tabs.get_mut(self.active) {
-            tab.url = url.to_string();
-            let _ = tab.view.load_url(&to_engine(url));
+            let url = match self.guard.check(url, &self.store.settings()) {
+                Verdict::Allow => url.to_string(),
+                Verdict::Redirect(other) | Verdict::Block(other) => other,
+            };
+            let _ = tab.view.load_url(&to_engine(&url));
+            tab.url = url;
             let _ = tab.view.focus();
         }
     }
@@ -346,12 +365,19 @@ impl Browser {
             return;
         };
         // Only our own settings page may change settings
-        if tab.url != "kev://settings" {
-            return;
-        }
         let Some((key, value)) = pages::parse_action(url, &self.token) else {
             return;
         };
+        let warning = tab.url.starts_with("kev://blocked") && key == "allow";
+        if tab.url != "kev://settings" && !warning {
+            return;
+        }
+        if warning {
+            let target = decode(&value);
+            self.guard.allow(host_of(&target));
+            let _ = tab.view.load_url(&target);
+            return;
+        }
         match (key.as_str(), value.as_str()) {
             ("clear", "history") => self.store.clear_history(),
             ("clear", "data") => drop(tab.view.clear_all_browsing_data()),
@@ -385,6 +411,7 @@ pub fn run(input: Option<String>, folder: PathBuf) -> Result<(), Box<dyn std::er
     let mut browser = Browser {
         context: WebContext::new(Some(folder.join("webview"))),
         token: pages::token(),
+        guard: Guard::start(&store),
         store,
         proxy,
         toolbar,
@@ -424,6 +451,12 @@ pub fn run(input: Option<String>, folder: PathBuf) -> Result<(), Box<dyn std::er
                 match message {
                     Message::Command(name, arg) => open = browser.command(&window, &name, &arg),
                     Message::Setting(id, url) => browser.setting(id, &url),
+                    Message::Replace(id, url) => {
+                        if let Some(tab) = browser.tabs.iter_mut().find(|t| t.id == id) {
+                            let _ = tab.view.load_url(&to_engine(&url));
+                            tab.url = url;
+                        }
+                    }
                     Message::Open(url) => {
                         if let Err(error) = browser.open(&window, &url) {
                             eprintln!("kev: cannot open a tab: {error}");

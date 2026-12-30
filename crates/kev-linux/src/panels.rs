@@ -144,6 +144,7 @@ fn shield_panel(ui: &Ui) {
     let status = label(&ui.blocker.status(), "kev-dim");
     content.pack_start(&status, false, false, 4);
     let update = gtk::Button::with_label("Update filter lists");
+    update.style_context().add_class("kev-filled");
     content.pack_start(&update, false, false, 0);
 
     let (u, v) = (ui.clone(), view.clone());

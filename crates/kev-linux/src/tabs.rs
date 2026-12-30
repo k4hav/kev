@@ -2,7 +2,12 @@
 
 use crate::{adblock::Blocker, theme, widgets::*};
 use gtk::{gdk, glib, pango, prelude::*};
-use kev_core::{HOME_PAGE, pages, store::Store};
+use kev_core::{
+    HOME_PAGE, pages,
+    safety::{Guard, Verdict, decode},
+    store::Store,
+    store::host_of,
+};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -10,9 +15,9 @@ use std::{
 };
 use webkit2gtk::{
     FindControllerExt, FindOptions, LoadEvent, NavigationPolicyDecision,
-    NavigationPolicyDecisionExt, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision,
-    ResponsePolicyDecisionExt, URIRequestExt, UserContentManager, WebContextExt, WebViewExt,
-    WebsiteDataManagerExtManual, WebsiteDataTypes,
+    NavigationPolicyDecisionExt, NavigationType, PolicyDecisionExt, PolicyDecisionType,
+    ResponsePolicyDecision, ResponsePolicyDecisionExt, URIRequestExt, UserContentManager,
+    WebContextExt, WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes,
 };
 
 const CLOSED_LIMIT: usize = 20;
@@ -24,6 +29,8 @@ struct Tab {
     view: webkit2gtk::WebView,
     header: gtk::EventBox,
     body: gtk::Box,
+    title: gtk::Label,
+    close: gtk::Button,
     last_used: Instant,
     asleep: bool,
 }
@@ -48,6 +55,7 @@ pub struct Ui {
     pub find_entry: gtk::Entry,
     pub blocker: Blocker,
     pub store: Store,
+    pub guard: Guard,
     pub token: Rc<str>,
     list: Rc<RefCell<Vec<Tab>>>,
     active: Rc<Cell<usize>>,
@@ -60,13 +68,14 @@ impl Ui {
     /// Builds the rows: tabs, address bar, bookmarks, pages, find bar.
     pub fn new(root: &gtk::Box, window: gtk::Window, store: Store) -> Self {
         let strip = row(0, "kev-tabs");
-        let tab_bar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        let tab_bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
         scroll.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
         scroll.set_propagate_natural_width(true);
         scroll.add(&tab_bar);
         // The + button comes right after the last tab
         let add = icon_button("add", "New tab (Ctrl+T)");
+        set_icon(&add, "add", store.settings().colors().on_primary);
         strip.pack_start(&scroll, false, true, 0);
         strip.pack_start(&add, false, false, 0);
 
@@ -128,6 +137,7 @@ impl Ui {
             find_bar,
             find_entry,
             blocker: Blocker::default(),
+            guard: Guard::start(&store),
             store,
             token: pages::token().into(),
             list: Rc::default(),
@@ -284,6 +294,13 @@ impl Ui {
     /// Runs a change made on the settings page.
     fn change_setting(&self, key: &str, value: &str) {
         let Some(view) = self.current() else { return };
+        if key == "allow" {
+            // "Visit anyway" on the warning page
+            let url = decode(value);
+            self.guard.allow(host_of(&url));
+            view.load_uri(&url);
+            return;
+        }
         match (key, value) {
             ("clear", "history") => self.store.clear_history(),
             ("clear", "data") => {
@@ -300,6 +317,9 @@ impl Ui {
             _ => self.store.set(key, value),
         }
         theme::apply(self.store.settings().colors());
+        if let Some(context) = view.context() {
+            crate::apply_privacy(&context, self.store.settings().third_party_cookies);
+        }
         self.show_bookmarks();
         self.refresh_all_blocking();
         view.reload();
@@ -345,6 +365,12 @@ impl Ui {
         let header = gtk::EventBox::new();
         header.add(&body);
         header.show_all();
+        // Only the tab on screen shows its title and close button (see `select`)
+        for widget in [title.upcast_ref::<gtk::Widget>(), close.upcast_ref()] {
+            widget.set_no_show_all(true);
+            widget.hide();
+        }
+        body.set_tooltip_text(Some("New tab"));
 
         let (ui, clicked) = (self.clone(), page.clone());
         header.connect_button_press_event(move |_, event| {
@@ -362,7 +388,7 @@ impl Ui {
             Some(picture) => set_picture(&icon, &picture, 16),
             None => icon.set_from_surface(image("globe", DIM, 16).surface().as_ref()),
         });
-        self.connect_view(view, title);
+        self.connect_view(view, title.clone());
 
         page.show_all();
         self.stack.add(page);
@@ -376,6 +402,8 @@ impl Ui {
                 view: view.clone(),
                 header,
                 body,
+                title,
+                close,
             });
             list.len() - 1
         };
@@ -390,7 +418,9 @@ impl Ui {
         view.connect_title_notify(move |view| {
             let text = view.title().unwrap_or_default();
             title.set_text(if text.is_empty() { "New tab" } else { &text });
-            title.set_tooltip_text(Some(&text));
+            if let Some(tab) = title.parent() {
+                tab.set_tooltip_text(Some(if text.is_empty() { "New tab" } else { &text }));
+            }
             if ui.is_current(view) {
                 ui.sync_buttons();
             }
@@ -405,7 +435,18 @@ impl Ui {
         let ui = self.clone();
         view.connect_load_changed(move |view, event| {
             match event {
-                LoadEvent::Started | LoadEvent::Redirected => ui.refresh_blocking(view),
+                LoadEvent::Started | LoadEvent::Redirected => {
+                    ui.refresh_blocking(view);
+                    // Catches redirects and pages opened by scripts
+                    let uri = view.uri().unwrap_or_default();
+                    if !matches!(ui.guard.check(&uri, &ui.store.settings()), Verdict::Allow) {
+                        let (ui, view) = (ui.clone(), view.clone());
+                        glib::idle_add_local_once(move || {
+                            view.stop_loading();
+                            ui.visit(&view, &uri);
+                        });
+                    }
+                }
                 LoadEvent::Finished => {
                     let title = view.title().unwrap_or_default();
                     let uri = view.uri().unwrap_or_default();
@@ -453,9 +494,11 @@ impl Ui {
                 let target = action.request().and_then(|request| request.uri());
                 if let Some(target) = target.filter(|t| t.starts_with("kev://set?")) {
                     decision.ignore();
-                    let on_settings = view.uri().is_some_and(|u| u.starts_with("kev://settings"));
-                    if on_settings
-                        && let Some((key, value)) = pages::parse_action(&target, &ui.token)
+                    // The warning page may only allow a site, not change settings
+                    let page = view.uri().unwrap_or_default();
+                    if let Some((key, value)) = pages::parse_action(&target, &ui.token)
+                        && (page.starts_with("kev://settings")
+                            || (page.starts_with("kev://blocked") && key == "allow"))
                     {
                         ui.change_setting(&key, &value);
                     }
@@ -463,6 +506,17 @@ impl Ui {
                 }
                 let ctrl = action.modifiers() & gtk::gdk::ModifierType::CONTROL_MASK.bits() != 0;
                 let button = action.mouse_button();
+                // Clicked links are checked before anything is requested
+                if action.navigation_type() == NavigationType::LinkClicked && button != 2 && !ctrl {
+                    let uri = action.request().and_then(|request| request.uri());
+                    if let Some(uri) = uri
+                        && !matches!(ui.guard.check(&uri, &ui.store.settings()), Verdict::Allow)
+                    {
+                        decision.ignore();
+                        ui.visit(view, &uri);
+                        return true;
+                    }
+                }
                 if (button == 2 || (button == 1 && ctrl))
                     && let Some(uri) = action.request().and_then(|request| request.uri())
                 {
@@ -522,7 +576,10 @@ impl Ui {
         {
             let list = self.list.borrow();
             for (number, tab) in list.iter().enumerate() {
-                set_class(&tab.body, "kev-selected", number == index);
+                let selected = number == index;
+                set_class(&tab.body, "kev-selected", selected);
+                tab.title.set_visible(selected);
+                tab.close.set_visible(selected);
             }
             self.stack.set_visible_child(&list[index].page);
         }
@@ -582,6 +639,15 @@ impl Ui {
         }
     }
 
+    /// Loads `url`, or the cleaned address or warning page that replaces it.
+    pub fn visit(&self, view: &webkit2gtk::WebView, url: &str) {
+        match self.guard.check(url, &self.store.settings()) {
+            Verdict::Allow => view.load_uri(url),
+            Verdict::Redirect(clean) => view.load_uri(&clean),
+            Verdict::Block(page) => view.load_uri(&page),
+        }
+    }
+
     /// Opens `url` in a new tab that shares logins with the current one.
     pub fn open(&self, url: &str, switch: bool) {
         let Some(current) = self.current() else {
@@ -600,7 +666,7 @@ impl Ui {
         let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
         page.pack_start(&view, true, true, 0);
         self.add_tab(&page, &view, switch);
-        view.load_uri(url);
+        self.visit(&view, url);
     }
 
     pub fn new_tab(&self) {
@@ -665,7 +731,7 @@ impl Ui {
         if let Some(view) = self.current() {
             // Focus first, so that the address bar is free to show the new address
             view.grab_focus();
-            view.load_uri(url);
+            self.visit(&view, url);
         }
     }
 

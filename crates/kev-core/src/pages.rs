@@ -1,6 +1,9 @@
 //! Icons and the built-in pages: kev://home, kev://history and kev://settings.
 
-use crate::store::{ACCENTS, SEARCH_ENGINES, Settings, Store};
+use crate::{
+    safety::decode,
+    store::{ACCENTS, SEARCH_ENGINES, Settings, Store, host_of},
+};
 use std::hash::{BuildHasher, RandomState};
 
 /// Rounded line icons on a 24x24 grid.
@@ -84,60 +87,117 @@ body{margin:0;min-height:100vh;background:#0d0e13;color:#ececf1;
   font:15px system-ui,sans-serif}
 a{color:inherit;text-decoration:none}
 main{max-width:720px;margin:0 auto;padding:48px 20px}
-h1{font-weight:500;margin:0 0 24px}
-h2{font-size:14px;color:var(--p);margin:28px 0 8px 8px}
-.card{background:#15161d;border:1px solid #ffffff14;border-radius:24px;overflow:hidden}
+h1{font-size:40px;font-weight:800;letter-spacing:-1px;margin:0 0 24px}
+h2{font-size:15px;font-weight:700;color:var(--p);margin:30px 0 10px 12px}
+.card{display:flex;flex-direction:column;gap:3px;border-radius:28px;overflow:hidden}
 .row{display:flex;align-items:center;justify-content:space-between;gap:16px;
-  padding:16px 22px;border-top:1px solid #ffffff10;flex-wrap:wrap}
-.row:first-child{border-top:0}
-a.row:hover{background:#ffffff0a}
+  padding:18px 22px;background:#181922;border-radius:6px;flex-wrap:wrap;transition:border-radius .25s}
+a.row:hover{background:#22232e;border-radius:20px}
 .row small{display:block;color:#cac4d0;margin-top:3px}
-.chips{display:flex;gap:8px;flex-wrap:wrap}
-.chip{padding:8px 16px;border-radius:999px;border:1px solid #49454f}
-.chip:hover{background:#2b2930}
-.chip.on{background:var(--c);border-color:var(--c)}
-.dot{width:32px;height:32px;border-radius:50%;padding:0;border:3px solid transparent}
-.dot.on{border-color:#e6e0e9}
-.switch{width:52px;height:32px;border-radius:999px;background:#49454f;position:relative;flex:none}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:10px 18px;border-radius:999px;background:#ffffff12;font-weight:600;
+  transition:border-radius .25s cubic-bezier(.34,1.56,.64,1),background .2s}
+.chip:hover{background:#ffffff22}
+.chip:active{border-radius:10px}
+.chip.on{background:var(--p);color:var(--op);border-radius:14px}
+.dot{width:36px;height:36px;border-radius:50%;padding:0;border:3px solid transparent}
+.dot.on{border-color:#fff;border-radius:12px}
+.switch{width:52px;height:32px;border-radius:999px;background:#49454f;position:relative;flex:none;
+  transition:background .2s}
 .switch::after{content:'';position:absolute;top:6px;left:6px;width:20px;height:20px;
-  border-radius:50%;background:#cac4d0;transition:.2s}
+  border-radius:50%;background:#cac4d0;transition:.3s cubic-bezier(.34,1.56,.64,1)}
 .switch.on{background:var(--p)}
-.switch.on::after{left:26px;background:var(--op)}
+.switch.on::after{left:22px;top:4px;width:24px;height:24px;background:var(--op)}
 .home{display:flex;flex-direction:column;align-items:center;justify-content:center;
   min-height:100vh;gap:14px;padding:20px;
   background:radial-gradient(60% 55% at 50% 0,color-mix(in srgb,var(--c) 55%,transparent),transparent),
     radial-gradient(40% 40% at 0 100%,color-mix(in srgb,var(--c) 25%,transparent),transparent)}
-.orb{width:68px;height:68px;border-radius:22px;display:grid;place-items:center;font:700 34px system-ui;
-  color:var(--op);background:linear-gradient(145deg,#fff,var(--p) 45%,var(--c));
-  box-shadow:0 14px 40px color-mix(in srgb,var(--c) 70%,transparent);margin-bottom:8px}
-.greet{color:#a9a9b8;font-size:14px}
-.home h1{font-size:34px;font-weight:600;letter-spacing:-.5px;margin:0 0 14px;text-align:center}
-form{display:flex;align-items:center;gap:12px;width:min(600px,100%);height:56px;padding:0 7px 0 20px;
-  background:#ffffff0a;border:1px solid #ffffff1f;border-radius:999px;
-  box-shadow:inset 0 1px 0 #ffffff14,0 12px 32px #00000066}
+.orb{width:80px;height:80px;border-radius:30px 30px 30px 10px;display:grid;place-items:center;
+  font:800 40px system-ui;color:var(--op);background:var(--p);margin-bottom:8px}
+.greet{color:var(--p);font-size:15px;font-weight:600}
+.home h1{font-size:40px;font-weight:800;letter-spacing:-1px;margin:0 0 14px;text-align:center}
+form{display:flex;align-items:center;gap:12px;width:min(620px,100%);height:64px;padding:0 8px 0 24px;
+  background:#1c1d27;border:2px solid transparent;border-radius:999px;transition:border-color .2s}
 form:focus-within{border-color:var(--p)}
-form input{flex:1;min-width:0;background:none;border:0;outline:0;color:inherit;font:inherit;font-size:16px}
-form button{border:0;border-radius:50%;width:42px;height:42px;display:grid;place-items:center;
-  background:#f4f4f8;cursor:pointer;flex:none}
+form input{flex:1;min-width:0;background:none;border:0;outline:0;color:inherit;font:inherit;font-size:17px}
+form button{border:0;border-radius:999px;width:56px;height:48px;display:grid;place-items:center;
+  background:var(--p);cursor:pointer;flex:none;transition:border-radius .25s cubic-bezier(.34,1.56,.64,1)}
+form button:hover{border-radius:16px}
 .tiles{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;max-width:640px;margin-top:22px}
-.tile{width:100px;padding:14px 6px;border-radius:20px;display:flex;flex-direction:column;
-  align-items:center;gap:10px;font-size:13px}
-.tile:hover{background:#ffffff0d}
-.tile b{width:48px;height:48px;border-radius:16px;background:#ffffff0d;border:1px solid #ffffff1a;
-  display:grid;place-items:center;font-size:19px;color:var(--p)}
+.tile{width:100px;padding:12px 6px;display:flex;flex-direction:column;align-items:center;gap:10px;
+  font-size:13px;font-weight:600}
+.tile b{width:60px;height:60px;border-radius:30px;background:var(--c);display:grid;place-items:center;
+  font-size:22px;color:#fff;transition:border-radius .3s cubic-bezier(.34,1.56,.64,1),transform .3s}
+.tile:hover b{border-radius:18px;transform:scale(1.08)}
 .tile span{max-width:88px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.corner{position:fixed;right:18px;bottom:18px;padding:12px;border-radius:50%;background:#ffffff0d;
-  border:1px solid #ffffff14;display:flex}
+.corner{position:fixed;right:18px;bottom:18px;padding:16px;border-radius:20px;background:var(--c);
+  display:flex}
 ";
 
 /// The page for a kev:// address. `note` describes the ad blocker on this platform.
 pub fn render(url: &str, store: &Store, token: &str, note: &str) -> String {
     let settings = store.settings();
+    if let Some((_, query)) = url.split_once("kev://blocked") {
+        return blocked(&settings, query, token);
+    }
     match url.trim_end_matches('/') {
         "kev://history" => history(store, &settings),
         "kev://settings" => settings_page(&settings, token, note),
         _ => home(store, &settings),
     }
+}
+
+/// The warning shown instead of a dangerous page.
+fn blocked(settings: &Settings, query: &str, token: &str) -> String {
+    let get = |name: &str| {
+        let pairs = query.trim_start_matches(['/', '?']).split('&');
+        pairs
+            .filter_map(|pair| pair.split_once('='))
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| decode(value))
+            .unwrap_or_default()
+    };
+    let url = get("url");
+    let (title, text) = match get("why").as_str() {
+        "phishing" => (
+            "Phishing site blocked",
+            "This site is on a list of pages that steal passwords and accounts.",
+        ),
+        "malware" => (
+            "Malware site blocked",
+            "This site is on a list of pages that spread harmful software.",
+        ),
+        "lookalike" => (
+            "Check this address",
+            "It may be made to look like a different, well-known site.",
+        ),
+        _ => (
+            "Connection is not encrypted",
+            "Others on the network can read or change what you send to this page.",
+        ),
+    };
+    // Only web addresses may become links
+    let web = url.starts_with("http://") || url.starts_with("https://");
+    let host = host_of(&url);
+    let mut actions = "<a class=\"chip on\" href=\"kev://home\">Go to home</a>".to_string();
+    if let Some(rest) = url.strip_prefix("http://") {
+        actions.push_str(&format!(
+            "<a class=chip href=\"https://{}\">Try HTTPS</a>",
+            escape(rest)
+        ));
+    }
+    if web {
+        actions.push_str(&format!(
+            "<a class=chip href=\"kev://set?token={token}&key=allow&value={}\">Visit anyway</a>",
+            crate::safety::encode(&url)
+        ));
+    }
+    let body = format!(
+        "<main><h1>{title}</h1><div class=card><div class=row><div>{}<small>{text}</small></div></div>\
+         <div class=row><div class=chips>{actions}</div></div></div></main>",
+        escape(host)
+    );
+    shell(title, settings, &body)
 }
 
 fn home(store: &Store, settings: &Settings) -> String {
@@ -173,7 +233,7 @@ fn home(store: &Store, settings: &Settings) -> String {
     let action = settings.search_url().trim_end_matches("?q=");
     let search = icon("search", "#cac4d0");
     let gear = icon("settings", "#cac4d0");
-    let go = icon("forward", "#15161d");
+    let go = icon("forward", settings.colors().on_primary);
     let body = format!(
         "<div class=home><div class=orb>k</div><div class=greet id=g></div><h1>What are you looking for?</h1>\
          <form action=\"{action}\">{search}<input name=q placeholder=\"Search the web\" required autocomplete=off>\
@@ -243,6 +303,15 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
         })
         .collect();
     let clear = |value: &str| format!("<a class=chip href=\"{}\">Clear</a>", link("clear", value));
+    let cookie_row = if cfg!(target_os = "linux") {
+        row(
+            "Block third-party cookies",
+            "Some sign-in pages may need this off",
+            switch("third_party_cookies", settings.third_party_cookies),
+        )
+    } else {
+        String::new()
+    };
     let saver = if cfg!(target_os = "linux") {
         format!(
             "<h2>Performance</h2><div class=card>{}</div>",
@@ -260,7 +329,8 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
          <h2>Search</h2><div class=card>{}</div>\
          <h2>Appearance</h2><div class=card>{}{}</div>\
          <h2>On startup</h2><div class=card>{}</div>\
-         {saver}<h2>Privacy</h2><div class=card>{}{}{}</div></main>",
+         {saver}<h2>Security</h2><div class=card>{}{}{}{}</div>\
+         <h2>Privacy</h2><div class=card>{}{}{}</div></main>",
         row(
             "Search engine",
             "Used by the address bar",
@@ -280,6 +350,22 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
             "Restore tabs",
             "Open the tabs from last time",
             switch("restore_tabs", settings.restore_tabs)
+        ),
+        row(
+            "Safe browsing",
+            "Warns about phishing, malware and lookalike addresses",
+            switch("safe_browsing", settings.safe_browsing)
+        ),
+        row(
+            "HTTPS only",
+            "Warns before opening a page without encryption",
+            switch("https_only", settings.https_only)
+        ),
+        cookie_row,
+        row(
+            "Clean links",
+            "Removes tracking parts such as utm and fbclid",
+            switch("clean_links", settings.clean_links)
         ),
         row("Ad blocker", note, switch("adblock", settings.adblock)),
         row(

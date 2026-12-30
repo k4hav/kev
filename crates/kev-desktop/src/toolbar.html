@@ -5,29 +5,37 @@
   body { margin: 0; overflow: hidden; background: #08090c; color: #ececf1; user-select: none;
          font: 13px system-ui, sans-serif; }
   .row { display: flex; align-items: center; gap: 4px; padding: 0 10px; background: #15161d; }
-  #tabs { height: 40px; align-items: flex-end; background: #08090c; }
-  #bar { border-top: 1px solid #ffffff17; }
-  #bar { height: 48px; }
+  #tabs { height: 40px; gap: 6px; background: #08090c; }
+  #bar { height: 48px; border-radius: 24px 24px 0 0; }
   #marks { height: 32px; overflow: hidden; }
-  .tab { display: flex; align-items: center; gap: 6px; width: 210px; min-width: 60px; height: 32px;
-         padding: 0 6px 0 14px; border-radius: 14px 14px 0 0; color: #a9a9b8;
-         border: 1px solid transparent; border-bottom: 0; }
-  .tab.on { background: #15161d; color: #ececf1; border-color: #ffffff17; }
+  .tab { display: flex; align-items: center; justify-content: center; gap: 8px; width: 40px;
+         min-width: 28px; height: 32px; border-radius: 999px; color: #a9a9b8; background: #ffffff0f;
+         overflow: hidden; }
+  .tab:hover { background: #ffffff22; }
+  .tab.on { width: 200px; min-width: 130px; flex: none; justify-content: flex-start; font-weight: 700;
+            padding: 0 4px 0 12px; color: #ececf1;
+            background: color-mix(in srgb, var(--p) 32%, #15161d); }
+  .tab img, .tab b { width: 16px; height: 16px; flex: none; }
+  .tab b { display: grid; place-items: center; font-size: 12px; }
   .tab span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  button { border: 0; background: none; color: inherit; border-radius: 999px; font: inherit;
-           display: grid; place-items: center; width: 36px; height: 36px; flex: none; padding: 0; }
-  button:hover { background: #ffffff14; }
-  .tab button { width: 22px; height: 22px; }
+  button { border: 0; background: none; color: inherit; border-radius: 20px; font: inherit;
+           display: grid; place-items: center; width: 36px; height: 36px; flex: none; padding: 0;
+           transition: border-radius .25s cubic-bezier(.34,1.56,.64,1), background .2s; }
+  button:hover { background: #ffffff1c; }
+  button:active { border-radius: 10px; }
+  #bar > button { background: #ffffff0f; }
+  .tab button { width: 24px; height: 24px; }
   .tab button svg { width: 14px; height: 14px; }
-  #add { width: 30px; height: 30px; margin: 0 4px 2px; }
+  #add { width: 32px; height: 32px; background: var(--p); color: #15161d; }
+  #add svg [stroke] { stroke: currentColor; }
   svg { width: 20px; height: 20px; }
   #box { flex: 1; display: flex; align-items: center; height: 36px; margin: 0 6px; padding-left: 16px;
-         background: #ffffff0a; border: 1px solid #ffffff17; border-radius: 999px; }
+         background: #ffffff12; border: 2px solid transparent; border-radius: 999px; }
   #box:focus-within { border-color: var(--p); }
   input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
   #star { width: 32px; height: 32px; }
   .on-accent { color: var(--p); }
-  #marks button { width: auto; height: 26px; padding: 0 12px; display: block; max-width: 160px;
+  #marks button { width: auto; height: 26px; padding: 0 14px; background: #ffffff0f; display: block; max-width: 160px;
                   overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #cac4d0; }
 </style>
 <div class="row" id="tabs"></div>
@@ -58,6 +66,15 @@
 
   function element(tag, props) { return Object.assign(document.createElement(tag), props); }
 
+  // The site's icon, or the first letter of its title
+  function siteIcon(tab) {
+    const letter = element('b', { textContent: (tab.title || 'N')[0].toUpperCase() });
+    if (!/^https?:/.test(tab.url)) return letter;
+    const image = element('img', { src: new URL('/favicon.ico', tab.url).href });
+    image.onerror = () => image.replaceWith(letter);
+    return image;
+  }
+
   // Titles come from web pages, so they are only ever set as text
   function render(state) {
     document.documentElement.style.setProperty('--p', state.accent);
@@ -67,7 +84,8 @@
       const close = element('button', { innerHTML: ICONS.close });
       close.onclick = e => { e.stopPropagation(); send('close', tab.id); };
       box.onclick = () => send('select', tab.id);
-      box.append(element('span', { textContent: tab.title || 'New tab' }), close);
+      box.append(siteIcon(tab));
+      if (tab.active) box.append(element('span', { textContent: tab.title || 'New tab' }), close);
       return box;
     }));
     const add = element('button', { id: 'add', innerHTML: ICONS.add, title: 'New tab' });

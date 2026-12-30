@@ -51,6 +51,11 @@ pub struct Settings {
     pub restore_tabs: bool,
     pub adblock: bool,
     pub memory_saver: bool,
+    pub safe_browsing: bool,
+    pub https_only: bool,
+    /// True means they are blocked.
+    pub third_party_cookies: bool,
+    pub clean_links: bool,
 }
 
 impl Default for Settings {
@@ -62,6 +67,10 @@ impl Default for Settings {
             restore_tabs: false,
             adblock: true,
             memory_saver: true,
+            safe_browsing: true,
+            https_only: true,
+            third_party_cookies: true,
+            clean_links: true,
         }
     }
 }
@@ -126,6 +135,10 @@ impl Store {
                 "restore_tabs" => settings.restore_tabs = value == "on",
                 "adblock" => settings.adblock = value == "on",
                 "memory_saver" => settings.memory_saver = value == "on",
+                "safe_browsing" => settings.safe_browsing = value == "on",
+                "https_only" => settings.https_only = value == "on",
+                "third_party_cookies" => settings.third_party_cookies = value == "on",
+                "clean_links" => settings.clean_links = value == "on",
                 _ => {}
             }
         }
