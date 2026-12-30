@@ -22,7 +22,7 @@ The long-term goal is to create a browser that feels fast, stays lightweight, an
 
 ## Project Status
 
-**Kev is currently in its initial development stage.**
+**Kev is currently in its early stages of development. The developer is also busy completing their academic syllabus, so development is progressing a little slowly for now **
 
 This project has just started, and its core architecture and essential features are still under development.
 
