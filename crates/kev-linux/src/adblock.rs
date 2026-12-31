@@ -14,7 +14,6 @@ use std::{
     ffi::CString,
     os::unix::ffi::OsStringExt,
     path::Path,
-    process::Command,
     rc::Rc,
     sync::mpsc,
     time::{Duration, SystemTime},
@@ -221,7 +220,7 @@ fn download_lists(force: bool) -> bool {
             continue;
         }
         let part = path.with_extension("part");
-        let ok = Command::new("curl")
+        let ok = kev_core::net::curl()
             .args([
                 "--fail",
                 "--silent",

@@ -5,6 +5,7 @@ use crate::{
     store::{ACCENTS, DownloadState, SEARCH_ENGINES, Settings, Store, host_of},
 };
 use std::hash::{BuildHasher, RandomState};
+use std::sync::atomic::{AtomicI32, Ordering};
 
 /// Rounded line icons on a 24x24 grid.
 pub fn icon(name: &str, color: &str) -> String {
@@ -194,6 +195,14 @@ fn cookie(class: &str, bumps: u32, depth: f64) -> String {
         "<svg class=\"shape {class}\" viewBox=\"-100 -100 200 200\"><polygon points=\"{}\"/></svg>",
         points.join(" ")
     )
+}
+
+static UTC_OFFSET: AtomicI32 = AtomicI32::new(0);
+
+/// The computer's own time zone, in minutes, for the greeting on the new tab page.
+/// Web pages may be told a different one.
+pub fn set_utc_offset(minutes: i32) {
+    UTC_OFFSET.store(minutes, Ordering::Relaxed);
 }
 
 /// The page for a kev:// address. `note` describes the ad blocker on this platform.
@@ -468,13 +477,14 @@ fn home(store: &Store, settings: &Settings) -> String {
     } else {
         String::new()
     };
+    let offset = UTC_OFFSET.load(Ordering::Relaxed);
     let body = format!(
         "<div class=\"{class}\" style=\"{style}\">{shapes}<div class=greet id=g></div>\
          <h1>What are you looking for?</h1>\
          {scope}<form id=f action=\"{action}\">{search}<input id=q name=q placeholder=\"Search the web\" required autocomplete=off>\
          <button title=Search>{go}</button></form>\
          <a class=corner href=\"kev://settings\" title=Settings>{gear}</a></div>\
-         <script>const h=new Date().getHours();\
+         <script>const h=new Date(Date.now()+{offset}*60000).getUTCHours();\
          g.textContent=h<12?'Good morning':h<17?'Good afternoon':'Good evening'</script>"
     );
     shell("New tab", settings, &body)
@@ -744,6 +754,27 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
             escape(&settings.proxy)
         };
         [
+            row(
+                "lock",
+                "Tor mode",
+                "All traffic through Tor, nothing kept. Needs the tor service; restarts Kev",
+                switch("tor", settings.tor),
+            ),
+            row(
+                "history",
+                "New identity",
+                "Clears cookies and site data, then restarts Kev",
+                format!(
+                    "<a class=chip href=\"{}\">New identity</a>",
+                    link("identity", "new")
+                ),
+            ),
+            row(
+                "globe",
+                "Standard time and language",
+                "Sites see UTC and English. Restart Kev to apply",
+                switch("standard_locale", settings.standard_locale),
+            ),
             row(
                 "shield",
                 "Fingerprint protection",

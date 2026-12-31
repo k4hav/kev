@@ -1145,7 +1145,6 @@ dependencies = [
  "serde_json",
  "tao",
  "webkit2gtk",
- "wry",
 ]
 
 [[package]]

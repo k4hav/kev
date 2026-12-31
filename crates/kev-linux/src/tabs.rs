@@ -305,7 +305,16 @@ impl Ui {
         self.bookmarks.set_visible(wanted);
     }
 
+    /// Where normal tabs keep cookies and other site data.
+    pub fn data_manager(&self) -> Option<webkit2gtk::WebsiteDataManager> {
+        self.normal.get()?.website_data_manager()
+    }
+
     pub fn save_session(&self) {
+        // Tor mode keeps nothing, and must not wipe the normal session either
+        if crate::media::tor() || crate::privacy::forget_tabs() {
+            return;
+        }
         let urls: Vec<String> = self
             .list
             .borrow()
@@ -361,6 +370,14 @@ impl Ui {
                 return;
             }
             ("proxy", "off") => self.store.set("proxy", ""),
+            ("identity", "new") => {
+                crate::privacy::new_identity(self);
+                return;
+            }
+            ("tor", value) => {
+                crate::privacy::set_tor(self, value == "on");
+                return;
+            }
             ("clear", "downloads") => self.store.clear_downloads(),
             ("clear", "history") => self.store.clear_history(),
             ("clear", "data") => {
@@ -385,7 +402,9 @@ impl Ui {
         theme::apply(settings.colors());
         for context in self.normal.get().into_iter().chain(self.private.get()) {
             crate::apply_privacy(context, settings.third_party_cookies);
-            crate::privacy::apply_proxy(context, &settings.proxy);
+            let proxy = crate::privacy::proxy_address(&settings, &self.token);
+            crate::privacy::apply_proxy(context, &proxy);
+            kev_core::net::set_proxy(settings.network_proxy());
         }
         for tab in self.list.borrow().iter() {
             crate::media::configure(&tab.view, &settings);

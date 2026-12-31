@@ -1,12 +1,21 @@
 //! Fingerprint protection, the proxy and private tabs.
 
-use crate::tabs::Ui;
+use crate::{media, tabs::Ui};
 use gtk::{glib, prelude::*};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use kev_core::{
+    safety::Verdict,
+    store::{Settings, TOR_PROXY},
+};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    process::Command,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use webkit2gtk::{
-    DownloadExt, NetworkProxyMode, NetworkProxySettings, URIRequestExt, UserContentInjectedFrames,
-    UserContentManager, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContext,
-    WebContextExt, WebsiteDataManagerExt,
+    Download, DownloadExt, NetworkProxyMode, NetworkProxySettings, URIRequestExt,
+    UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript,
+    UserScriptInjectionTime, WebContext, WebContextExt, WebsiteDataManagerExt,
+    WebsiteDataManagerExtManual, WebsiteDataTypes,
 };
 
 const SCRIPT: &str = include_str!("fingerprint.js");
@@ -24,6 +33,114 @@ pub fn protect(manager: &UserContentManager, secret: &str) {
         &["http://*/*", "https://*/*"],
         &[],
     ));
+}
+
+/// The proxy to use. In Tor mode each run gets its own name, which makes Tor use
+/// a different route from earlier runs.
+pub fn proxy_address(settings: &Settings, secret: &str) -> String {
+    if !settings.tor {
+        return settings.proxy.clone();
+    }
+    let mut hasher = DefaultHasher::new();
+    ("circuit", secret).hash(&mut hasher);
+    TOR_PROXY.replace("://", &format!("://kev{:x}:x@", hasher.finish()))
+}
+
+static RESTART: AtomicBool = AtomicBool::new(false);
+static FORGET_TABS: AtomicBool = AtomicBool::new(false);
+
+/// Closes this Kev and starts a fresh one.
+fn restart(ui: &Ui) {
+    RESTART.store(true, Ordering::Relaxed);
+    ui.window.close();
+}
+
+/// After a new identity, the old tabs must not be saved again on the way out.
+pub fn forget_tabs() -> bool {
+    FORGET_TABS.load(Ordering::Relaxed)
+}
+
+/// Called once the window is gone.
+pub fn start_again() {
+    if !RESTART.load(Ordering::Relaxed) {
+        return;
+    }
+    let started = std::env::current_exe().and_then(|program| {
+        let mut command = Command::new(program);
+        media::restore_env(&mut command);
+        command.spawn()
+    });
+    if let Err(error) = started {
+        eprintln!("kev: could not restart: {error}");
+    }
+}
+
+fn confirm(ui: &Ui, question: &str, yes: &str, done: impl Fn(&Ui) + 'static) {
+    let dialog = gtk::MessageDialog::new(
+        Some(&ui.window),
+        gtk::DialogFlags::MODAL,
+        gtk::MessageType::Question,
+        gtk::ButtonsType::None,
+        question,
+    );
+    dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+    dialog.add_button(yes, gtk::ResponseType::Accept);
+    let ui = ui.clone();
+    let done = std::rc::Rc::new(done);
+    dialog.connect_response(move |dialog, answer| {
+        let (dialog, ui, done) = (dialog.clone(), ui.clone(), done.clone());
+        // The dialog has to be gone first: GTK ignores a request to close the window
+        // while a dialog is in front of it
+        glib::idle_add_local_once(move || {
+            // SAFETY: nothing uses the dialog after this.
+            unsafe { dialog.destroy() };
+            if answer == gtk::ResponseType::Accept {
+                done(&ui);
+            }
+        });
+    });
+    dialog.show_all();
+}
+
+/// Switches Tor mode on or off, which takes a fresh start.
+pub fn set_tor(ui: &Ui, on: bool) {
+    let question = if on {
+        "Restart Kev in Tor mode? The tor service must be running."
+    } else {
+        "Leave Tor mode and restart Kev?"
+    };
+    confirm(ui, question, "Restart", move |ui| {
+        ui.store.set("tor", if on { "on" } else { "off" });
+        restart(ui);
+    });
+}
+
+/// Forgets everything sites use to know you, then starts again.
+pub fn new_identity(ui: &Ui) {
+    let question = "Close all tabs, clear cookies and site data, and restart Kev?";
+    confirm(ui, question, "New identity", |ui| {
+        let finish = {
+            // WebKit wants a callback that could move threads; it never does
+            let ui = glib::thread_guard::ThreadGuard::new(ui.clone());
+            move || {
+                let ui = ui.get_ref();
+                FORGET_TABS.store(true, Ordering::Relaxed);
+                if !media::tor() {
+                    ui.store.save_session(&[]);
+                }
+                restart(ui);
+            }
+        };
+        match ui.data_manager() {
+            Some(manager) => manager.clear(
+                WebsiteDataTypes::all(),
+                glib::TimeSpan(0),
+                gtk::gio::Cancellable::NONE,
+                move |_| finish(),
+            ),
+            None => finish(),
+        }
+    });
 }
 
 /// Sends this context's traffic through `address`, or the system's way if it is empty.
@@ -86,18 +203,42 @@ pub fn ask_proxy(ui: &Ui, done: impl Fn() + 'static) {
     dialog.show_all();
 }
 
-/// Downloads from private tabs are saved but never listed. Dangerous sites are
-/// still refused.
+/// Cancels downloads from phishing and malware sites, and saves the rest even when
+/// no Downloads folder is set up.
+pub fn refuse_dangerous(ui: &Ui, download: &Download) {
+    let url = download.request().and_then(|request| request.uri());
+    let settings = ui.store.settings();
+    if let Verdict::Block(page) = ui.guard.check(&url.unwrap_or_default(), &settings)
+        && (page.contains("why=phishing") || page.contains("why=malware"))
+    {
+        eprintln!("kev: blocked a dangerous download");
+        download.cancel();
+        return;
+    }
+    if glib::user_special_dir(glib::UserDirectory::Downloads).is_some() {
+        return;
+    }
+    download.connect_decide_destination(|download, name| {
+        let folder = glib::home_dir().join("Downloads");
+        let _ = std::fs::create_dir_all(&folder);
+        let name = std::path::Path::new(name).file_name();
+        let name = name.map_or("download".into(), |n| n.to_string_lossy());
+        let mut target = folder.join(name.as_ref());
+        let mut number = 1;
+        while target.exists() {
+            target = folder.join(format!("{number}-{name}"));
+            number += 1;
+        }
+        let Ok(uri) = glib::filename_to_uri(target, None) else {
+            return false;
+        };
+        download.set_destination(&uri);
+        true
+    });
+}
+
+/// Downloads from private tabs are saved but never listed.
 pub fn watch_downloads(context: &WebContext, ui: &Ui) {
     let ui = ui.clone();
-    context.connect_download_started(move |_, download| {
-        let url = download.request().and_then(|request| request.uri());
-        let settings = ui.store.settings();
-        if let kev_core::safety::Verdict::Block(page) =
-            ui.guard.check(&url.unwrap_or_default(), &settings)
-            && (page.contains("why=phishing") || page.contains("why=malware"))
-        {
-            download.cancel();
-        }
-    });
+    context.connect_download_started(move |_, download| refuse_dangerous(&ui, download));
 }

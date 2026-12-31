@@ -25,6 +25,8 @@ pub fn track(context: &WebContext, ui: &Ui) {
         });
         let f = failed.clone();
         download.connect_failed(move |_, _| f.set(true));
+        // Nothing is saved from a site on the danger lists
+        crate::privacy::refuse_dangerous(&ui, download);
         let u = ui.clone();
         download.connect_finished(move |_| {
             // Refused downloads never got a number

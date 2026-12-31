@@ -5,7 +5,6 @@ use crate::store::{Settings, Store, host_of};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    process::Command,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
@@ -130,6 +129,8 @@ impl Guard {
             }
         }
         let local = name == "localhost"
+            // Onion services are encrypted by Tor itself
+            || name.ends_with(".onion")
             || name
                 .parse::<std::net::Ipv4Addr>()
                 .is_ok_and(|ip| ip.is_private() || ip.is_loopback());
@@ -229,7 +230,7 @@ fn download(dir: &PathBuf) -> bool {
             continue;
         }
         let part = path.with_extension("part");
-        let ok = Command::new("curl")
+        let ok = crate::net::curl()
             .args([
                 "--fail",
                 "--silent",

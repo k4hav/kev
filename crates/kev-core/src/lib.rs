@@ -1,5 +1,6 @@
 //! Logic shared by every platform. No OS-specific code here.
 
+pub mod net;
 pub mod offline;
 pub mod pages;
 pub mod safety;

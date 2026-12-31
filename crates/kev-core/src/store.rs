@@ -70,6 +70,10 @@ pub struct Settings {
     pub webrtc: bool,
     /// For example "socks5://127.0.0.1:9050". Empty means the system's setting.
     pub proxy: String,
+    /// Everything through Tor, nothing kept on disk. Applies from the next start.
+    pub tor: bool,
+    /// Tells sites the time zone is UTC and the language is English.
+    pub standard_locale: bool,
 }
 
 impl Default for Settings {
@@ -94,6 +98,8 @@ impl Default for Settings {
             fingerprint_protection: true,
             webrtc: false,
             proxy: String::new(),
+            tor: false,
+            standard_locale: true,
         }
     }
 }
@@ -138,6 +144,16 @@ impl Download {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned());
         name.unwrap_or_else(|| self.url.clone())
+    }
+}
+
+/// Where the Tor service listens by default.
+pub const TOR_PROXY: &str = "socks5://127.0.0.1:9050";
+
+impl Settings {
+    /// The proxy all traffic has to use. Empty means the system's setting.
+    pub fn network_proxy(&self) -> &str {
+        if self.tor { TOR_PROXY } else { &self.proxy }
     }
 }
 
@@ -196,8 +212,18 @@ impl Store {
                 "fingerprint_protection" => settings.fingerprint_protection = value == "on",
                 "webrtc" => settings.webrtc = value == "on",
                 "proxy" => settings.proxy = value.into(),
+                "tor" => settings.tor = value == "on",
+                "standard_locale" => settings.standard_locale = value == "on",
                 _ => {}
             }
+        }
+        // Tor mode is only as safe as these
+        if settings.tor {
+            settings.https_only = true;
+            settings.webrtc = false;
+            settings.restore_tabs = false;
+            settings.fingerprint_protection = true;
+            settings.standard_locale = true;
         }
         settings
     }

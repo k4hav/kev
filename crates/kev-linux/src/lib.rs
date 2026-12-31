@@ -13,8 +13,8 @@ mod wallpaper;
 mod widgets;
 
 use gtk::{gdk, gio, glib, prelude::*};
-use kev_core::{pages, safety::Verdict, store::Store};
-use std::{path::PathBuf, rc::Rc};
+use kev_core::{pages, store::Store};
+use std::rc::Rc;
 use tao::{
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
@@ -23,9 +23,8 @@ use tao::{
 };
 use webkit2gtk::{
     CacheModel, CookieAcceptPolicy, CookieManagerExt, CookiePersistentStorage, URISchemeRequestExt,
-    WebContext, WebContextExt, WebViewExt, WebsiteDataManagerExt,
+    UserContentManager, WebContext, WebContextExt, WebViewExt, WebsiteDataManagerExt,
 };
-use wry::{WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
 use tabs::Ui;
 
@@ -38,6 +37,8 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
         glib::user_data_dir().join("kev"),
     );
     media::prepare(&store.settings());
+    // Before the block lists are fetched
+    kev_core::net::set_proxy(store.settings().network_proxy());
 
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
@@ -51,27 +52,21 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
     // Native GTK widgets: lighter than an HTML toolbar, and web pages cannot touch them
     let ui = Ui::new(vbox, window.gtk_window().clone().upcast(), store);
 
+    // Tor mode keeps everything in memory
+    let context = if media::tor() {
+        WebContext::new_ephemeral()
+    } else {
+        WebContext::new()
+    };
+    setup_context(&context, &ui);
+    ui.keep_context(&context);
+    let manager = UserContentManager::new();
+    let first = webkit2gtk::WebView::builder()
+        .user_content_manager(&manager)
+        .web_context(&context)
+        .build();
     let first_page = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let downloads = ui.clone();
-    let webview = WebViewBuilder::new()
-        .with_download_started_handler(move |url, path| {
-            // Nothing is saved from a site on the danger lists
-            let settings = downloads.store.settings();
-            if let Verdict::Block(page) = downloads.guard.check(&url, &settings)
-                && (page.contains("why=phishing") || page.contains("why=malware"))
-            {
-                eprintln!("kev: blocked a download from {url}");
-                return false;
-            }
-            download_target(path);
-            true
-        })
-        .build_gtk(&first_page)?;
-    let first = webview.webview();
-    if let Some(context) = first.context() {
-        setup_context(&context, &ui);
-        ui.keep_context(&context);
-    }
+    first_page.pack_start(&first, true, true, 0);
     ui.add_tab(&first_page, &first, true);
     ui.start_memory_saver();
 
@@ -100,7 +95,9 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        let _ = &webview; // keeps the first webview alive
+        if let Event::LoopDestroyed = event {
+            privacy::start_again();
+        }
         if let Event::WindowEvent {
             event: WindowEvent::CloseRequested,
             ..
@@ -110,25 +107,6 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
             *control_flow = ControlFlow::Exit;
         }
     });
-}
-
-/// wry saves downloads to the XDG Downloads folder, for every tab. Without that
-/// setting it would use the current folder, so fall back to ~/Downloads.
-fn download_target(path: &mut PathBuf) {
-    if glib::user_special_dir(glib::UserDirectory::Downloads).is_none() {
-        let folder = glib::home_dir().join("Downloads");
-        let _ = std::fs::create_dir_all(&folder);
-        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
-            let mut target = folder.join(name);
-            let mut number = 1;
-            while target.exists() {
-                target = folder.join(format!("{number}-{name}"));
-                number += 1;
-            }
-            *path = target;
-        }
-    }
-    eprintln!("kev: saving to {}", path.display());
 }
 
 /// Serves the kev:// pages.
@@ -165,24 +143,31 @@ fn register_pages(context: &WebContext, ui: &Ui) {
 /// A context that writes nothing to disk, for private tabs.
 pub(crate) fn private_context(ui: &Ui) -> WebContext {
     let context = WebContext::new_ephemeral();
-    register_pages(&context, ui);
-    privacy::watch_downloads(&context, ui);
-    context.set_cache_model(CacheModel::DocumentBrowser);
-    let settings = ui.store.settings();
-    apply_privacy(&context, settings.third_party_cookies);
-    privacy::apply_proxy(&context, &settings.proxy);
+    setup_context(&context, ui);
     context
 }
 
-/// Settings shared by every tab: built-in pages, saved logins and site icons.
+/// Settings shared by every tab: the sandbox, built-in pages, saved logins and icons.
 fn setup_context(context: &WebContext, ui: &Ui) {
+    // Web pages run cut off from your files. Must come before the first page.
+    context.set_sandbox_enabled(true);
     register_pages(context, ui);
-
-    downloads::track(context, ui);
 
     // A smaller in-memory cache than the default for web browsers
     context.set_cache_model(CacheModel::DocumentBrowser);
 
+    let settings = ui.store.settings();
+    apply_privacy(context, settings.third_party_cookies);
+    privacy::apply_proxy(context, &privacy::proxy_address(&settings, &ui.token));
+    if settings.standard_locale {
+        context.set_preferred_languages(&["en-US", "en"]);
+    }
+
+    if context.is_ephemeral() {
+        privacy::watch_downloads(context, ui);
+        return;
+    }
+    downloads::track(context, ui);
     let data = ui.store.data_dir();
     let _ = std::fs::create_dir_all(data);
     if let (Some(cookies), Some(path)) = (
@@ -191,8 +176,6 @@ fn setup_context(context: &WebContext, ui: &Ui) {
     ) {
         cookies.set_persistent_storage(path, CookiePersistentStorage::Sqlite);
     }
-    apply_privacy(context, ui.store.settings().third_party_cookies);
-    privacy::apply_proxy(context, &ui.store.settings().proxy);
     context.set_favicon_database_directory(data.join("favicons").to_str());
 }
 
