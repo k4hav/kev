@@ -234,6 +234,12 @@ fn menu_panel(ui: &Ui) {
     button("add", "Zoom in (Ctrl +)", |u| u.zoom(0.1));
     content.pack_start(&zoom, false, false, 2);
     line();
+    item(
+        "lock",
+        "New private tab",
+        "Ctrl Shift N",
+        Ui::new_private_tab,
+    );
     item("settings", "Settings", "Ctrl ,", |u| {
         u.load("kev://settings")
     });

@@ -9,15 +9,16 @@ use kev_core::{
     store::host_of,
 };
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     rc::Rc,
     time::{Duration, Instant},
 };
 use webkit2gtk::{
     FindControllerExt, FindOptions, LoadEvent, NavigationPolicyDecision,
     NavigationPolicyDecisionExt, NavigationType, PolicyDecisionExt, PolicyDecisionType,
-    ResponsePolicyDecision, ResponsePolicyDecisionExt, URIRequestExt, UserContentManager,
-    WebContextExt, WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes,
+    PrintOperationExt, ResponsePolicyDecision, ResponsePolicyDecisionExt, URIRequestExt,
+    UserContentManager, WebContext, WebContextExt, WebInspectorExt, WebViewExt,
+    WebsiteDataManagerExtManual, WebsiteDataTypes,
 };
 
 const CLOSED_LIMIT: usize = 20;
@@ -71,6 +72,9 @@ pub struct Ui {
     pub store: Store,
     pub guard: Guard,
     pub token: Rc<str>,
+    /// Where normal tabs keep their data, and the in-memory one for private tabs.
+    normal: Rc<OnceCell<WebContext>>,
+    private: Rc<OnceCell<WebContext>>,
     list: Rc<RefCell<Vec<Tab>>>,
     active: Rc<Cell<usize>>,
     closed: Rc<RefCell<Vec<String>>>,
@@ -159,6 +163,8 @@ impl Ui {
             guard: Guard::start(&store),
             store,
             token: pages::token().into(),
+            normal: Default::default(),
+            private: Default::default(),
             list: Rc::default(),
             active: Rc::default(),
             closed: Rc::default(),
@@ -304,6 +310,7 @@ impl Ui {
             .list
             .borrow()
             .iter()
+            .filter(|tab| !is_private(&tab.view))
             .filter_map(|tab| tab.view.uri())
             .map(String::from)
             .collect();
@@ -348,6 +355,12 @@ impl Ui {
                 });
                 return;
             }
+            ("proxy", "choose") => {
+                let ui = self.clone();
+                crate::privacy::ask_proxy(self, move || ui.apply_settings());
+                return;
+            }
+            ("proxy", "off") => self.store.set("proxy", ""),
             ("clear", "downloads") => self.store.clear_downloads(),
             ("clear", "history") => self.store.clear_history(),
             ("clear", "data") => {
@@ -363,13 +376,25 @@ impl Ui {
             }
             _ => self.store.set(key, value),
         }
-        theme::apply(self.store.settings().colors());
-        if let Some(context) = view.context() {
-            crate::apply_privacy(&context, self.store.settings().third_party_cookies);
+        self.apply_settings();
+    }
+
+    /// Puts changed settings to work in every tab.
+    fn apply_settings(&self) {
+        let settings = self.store.settings();
+        theme::apply(settings.colors());
+        for context in self.normal.get().into_iter().chain(self.private.get()) {
+            crate::apply_privacy(context, settings.third_party_cookies);
+            crate::privacy::apply_proxy(context, &settings.proxy);
+        }
+        for tab in self.list.borrow().iter() {
+            crate::media::configure(&tab.view, &settings);
         }
         self.show_bookmarks();
         self.refresh_all_blocking();
-        view.reload();
+        if let Some(view) = self.current() {
+            view.reload();
+        }
         self.sync_buttons();
     }
 
@@ -378,6 +403,10 @@ impl Ui {
         if let Some(manager) = view.user_content_manager() {
             let uri = view.uri().unwrap_or_default();
             self.blocker.apply(&manager, self.store.blocking(&uri));
+            // The blocker removes every script when it is off, and adds its own when on
+            if self.store.settings().fingerprint_protection {
+                crate::privacy::protect(&manager, &self.token);
+            }
         }
     }
 
@@ -442,6 +471,10 @@ impl Ui {
             None => icon.set_from_surface(image("globe", DIM, 16).surface().as_ref()),
         });
         self.connect_view(view, title.clone(), body.clone());
+        if is_private(view) {
+            body.style_context().add_class("kev-private");
+            body.set_tooltip_text(Some("Private tab"));
+        }
 
         page.show_all();
         self.stack.add(page);
@@ -536,7 +569,9 @@ impl Ui {
                 LoadEvent::Finished => {
                     let title = view.title().unwrap_or_default();
                     let uri = view.uri().unwrap_or_default();
-                    ui.store.add_history(&uri, &title);
+                    if !is_private(view) {
+                        ui.store.add_history(&uri, &title);
+                    }
                     ui.save_session();
                 }
                 _ => {}
@@ -551,6 +586,12 @@ impl Ui {
                 ui.address
                     .set_progress_fraction(view.estimated_load_progress());
             }
+        });
+
+        crate::media::configure(view, &self.store.settings());
+        let ui = self.clone();
+        view.connect_permission_request(move |view, request| {
+            crate::media::ask(&ui.window, view, request)
         });
 
         // Links that ask for a new window open in a new tab
@@ -631,6 +672,33 @@ impl Ui {
             ui.set_chrome_visible(true);
             false
         });
+    }
+
+    /// F11: the page alone on the whole screen.
+    pub fn toggle_fullscreen(&self) {
+        let full = self
+            .window
+            .window()
+            .is_some_and(|w| w.state().contains(gtk::gdk::WindowState::FULLSCREEN));
+        if full {
+            self.window.unfullscreen();
+        } else {
+            self.window.fullscreen();
+        }
+        self.set_chrome_visible(full);
+    }
+
+    /// F12: the developer tools.
+    pub fn inspect(&self) {
+        if let Some(inspector) = self.current().and_then(|view| view.inspector()) {
+            inspector.show();
+        }
+    }
+
+    pub fn print(&self) {
+        if let Some(view) = self.current() {
+            webkit2gtk::PrintOperation::new(&view).run_dialog(Some(&self.window));
+        }
     }
 
     fn set_chrome_visible(&self, visible: bool) {
@@ -733,19 +801,27 @@ impl Ui {
         }
     }
 
-    /// Opens `url` in a new tab that shares logins with the current one.
+    pub fn keep_context(&self, context: &WebContext) {
+        let _ = self.normal.set(context.clone());
+    }
+
+    /// Opens `url` in a new tab of the same kind (normal or private) as this one.
     pub fn open(&self, url: &str, switch: bool) {
-        let Some(current) = self.current() else {
-            return;
-        };
+        let context = self.current().and_then(|view| view.context());
+        if let Some(context) = context {
+            self.open_in(&context, url, switch);
+        }
+    }
+
+    fn open_in(&self, context: &WebContext, url: &str, switch: bool) {
         // Each tab has its own content manager, so blocking can differ per site
         let manager = UserContentManager::new();
-        let mut builder = webkit2gtk::WebView::builder().user_content_manager(&manager);
-        if let Some(context) = current.context() {
-            builder = builder.web_context(&context);
-        }
-        let view = builder.build();
-        if let Some(settings) = WebViewExt::settings(&current) {
+        let view = webkit2gtk::WebView::builder()
+            .user_content_manager(&manager)
+            .web_context(context)
+            .build();
+        let settings = self.current().and_then(|view| WebViewExt::settings(&view));
+        if let Some(settings) = settings {
             WebViewExt::set_settings(&view, &settings);
         }
         let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -755,14 +831,23 @@ impl Ui {
     }
 
     pub fn new_tab(&self) {
-        self.open(HOME_PAGE, true);
+        if let Some(context) = self.normal.get() {
+            self.open_in(context, HOME_PAGE, true);
+            self.address.grab_focus();
+        }
+    }
+
+    /// A tab that leaves no history, cookies or cache on disk.
+    pub fn new_private_tab(&self) {
+        let context = self.private.get_or_init(|| crate::private_context(self));
+        self.open_in(context, HOME_PAGE, true);
         self.address.grab_focus();
     }
 
     pub fn reopen_tab(&self) {
         let url = self.closed.borrow_mut().pop();
-        if let Some(url) = url {
-            self.open(&url, true);
+        if let (Some(url), Some(context)) = (url, self.normal.get()) {
+            self.open_in(context, &url, true);
         }
     }
 
@@ -788,7 +873,9 @@ impl Ui {
             return;
         }
         let tab = self.list.borrow_mut().remove(index);
-        if let Some(uri) = tab.view.uri().filter(|uri| uri.starts_with("http")) {
+        if let Some(uri) = tab.view.uri().filter(|uri| uri.starts_with("http"))
+            && !is_private(&tab.view)
+        {
             let mut closed = self.closed.borrow_mut();
             closed.push(uri.to_string());
             if closed.len() > CLOSED_LIMIT {
@@ -887,6 +974,10 @@ fn allowed_action(page: &str, key: &str, value: &str) -> bool {
     } else {
         page.starts_with("kev://blocked") && key == "allow"
     }
+}
+
+fn is_private(view: &webkit2gtk::WebView) -> bool {
+    view.context().is_some_and(|context| context.is_ephemeral())
 }
 
 /// The site's icon, if WebKit has one.

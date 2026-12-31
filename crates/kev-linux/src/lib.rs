@@ -3,8 +3,10 @@
 
 mod adblock;
 mod downloads;
+mod media;
 mod offline;
 mod panels;
+mod privacy;
 mod tabs;
 mod theme;
 mod wallpaper;
@@ -31,6 +33,12 @@ const BLOCKER_NOTE: &str = "Blocks ads and trackers with EasyList and EasyPrivac
 
 /// Opens the browser window and runs until it is closed.
 pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    let store = Store::new(
+        glib::user_config_dir().join("kev"),
+        glib::user_data_dir().join("kev"),
+    );
+    media::prepare(&store.settings());
+
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
         .with_title("kev")
@@ -38,10 +46,6 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
         .build(&event_loop)?;
     let vbox = window.default_vbox().ok_or("GTK box not found")?;
 
-    let store = Store::new(
-        glib::user_config_dir().join("kev"),
-        glib::user_data_dir().join("kev"),
-    );
     store.stop_downloads();
     theme::apply(store.settings().colors());
     // Native GTK widgets: lighter than an HTML toolbar, and web pages cannot touch them
@@ -66,6 +70,7 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
     let first = webview.webview();
     if let Some(context) = first.context() {
         setup_context(&context, &ui);
+        ui.keep_context(&context);
     }
     ui.add_tab(&first_page, &first, true);
     ui.start_memory_saver();
@@ -126,8 +131,8 @@ fn download_target(path: &mut PathBuf) {
     eprintln!("kev: saving to {}", path.display());
 }
 
-/// Settings shared by every tab: built-in pages, saved logins and site icons.
-fn setup_context(context: &WebContext, ui: &Ui) {
+/// Serves the kev:// pages.
+fn register_pages(context: &WebContext, ui: &Ui) {
     let (store, token): (Store, Rc<str>) = (ui.store.clone(), ui.token.clone());
     context.register_uri_scheme("kev", move |request| {
         let url = request.uri().unwrap_or_default();
@@ -155,6 +160,23 @@ fn setup_context(context: &WebContext, ui: &Ui) {
             request.finish(&stream, length, Some("text/html"));
         });
     });
+}
+
+/// A context that writes nothing to disk, for private tabs.
+pub(crate) fn private_context(ui: &Ui) -> WebContext {
+    let context = WebContext::new_ephemeral();
+    register_pages(&context, ui);
+    privacy::watch_downloads(&context, ui);
+    context.set_cache_model(CacheModel::DocumentBrowser);
+    let settings = ui.store.settings();
+    apply_privacy(&context, settings.third_party_cookies);
+    privacy::apply_proxy(&context, &settings.proxy);
+    context
+}
+
+/// Settings shared by every tab: built-in pages, saved logins and site icons.
+fn setup_context(context: &WebContext, ui: &Ui) {
+    register_pages(context, ui);
 
     downloads::track(context, ui);
 
@@ -170,6 +192,7 @@ fn setup_context(context: &WebContext, ui: &Ui) {
         cookies.set_persistent_storage(path, CookiePersistentStorage::Sqlite);
     }
     apply_privacy(context, ui.store.settings().third_party_cookies);
+    privacy::apply_proxy(context, &ui.store.settings().proxy);
     context.set_favicon_database_directory(data.join("favicons").to_str());
 }
 
@@ -195,6 +218,7 @@ fn shortcuts(ui: &Ui) {
         let alt = key.state().contains(gdk::ModifierType::MOD1_MASK);
         match key.keyval() {
             k::t if ctrl => u.new_tab(),
+            k::N if ctrl => u.new_private_tab(),
             k::T if ctrl => u.reopen_tab(),
             k::w | k::W if ctrl => u.close_current(),
             k::Tab if ctrl => u.step_tab(true),
@@ -202,6 +226,9 @@ fn shortcuts(ui: &Ui) {
             k::l | k::L if ctrl => u.address.grab_focus(),
             k::r | k::R if ctrl => u.reload.clicked(),
             k::F5 => u.reload.clicked(),
+            k::F11 => u.toggle_fullscreen(),
+            k::F12 => u.inspect(),
+            k::p | k::P if ctrl => u.print(),
             k::d | k::D if ctrl => u.toggle_bookmark(),
             k::f | k::F if ctrl => u.show_find(),
             k::s | k::S if ctrl => offline::save(&u),

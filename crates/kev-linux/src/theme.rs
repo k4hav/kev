@@ -42,6 +42,7 @@ selection, entry selection { background: @primary_container; color: @on_surface;
 .kev-tab:hover { background: alpha(@primary, 0.18); }
 .kev-tab.kev-selected { padding: 0 3px 0 11px; color: @on_surface;
   background: @primary_container; font-weight: bold; }
+.kev-tab.kev-private { border: 1px dashed @primary; }
 .kev-tab-text { padding-left: 7px; }
 .kev-tab button { border-radius: 999px; min-width: 22px; min-height: 22px; padding: 0; }
 .kev-tab button:hover { background: alpha(@on_surface, 0.14); }

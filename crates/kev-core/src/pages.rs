@@ -212,12 +212,18 @@ pub fn render(url: &str, store: &Store, token: &str, note: &str) -> String {
         let query = decode(&query.replace('+', " "));
         return offline(store, &settings, token, &query);
     }
-    match url.trim_end_matches('/') {
+    match page_name(url) {
         "kev://history" => history(store, &settings),
         "kev://settings" => settings_page(&settings, token, note),
         "kev://downloads" => downloads(store, &settings, token),
         _ => home(store, &settings),
     }
+}
+
+/// The address without the part that only scrolls the page, such as "#s3".
+fn page_name(url: &str) -> &str {
+    let url = url.split_once('#').map_or(url, |(page, _)| page);
+    url.trim_end_matches('/')
 }
 
 /// Search over files, screenshots, commands and history on this computer.
@@ -672,6 +678,7 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
         (2, "tabs", "On startup", true),
         (6, "computer", "Computer search", linux),
         (3, "bolt", "Performance", linux),
+        (7, "image", "Video and graphics", linux),
         (4, "shield", "Security", true),
         (5, "cookie", "Privacy", true),
     ]
@@ -704,13 +711,69 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
     } else {
         String::new()
     };
+    let video = if linux {
+        format!(
+            "<h2 id=s7>Video and graphics</h2><div class=card>{}{}</div>",
+            row(
+                "bolt",
+                "Hardware acceleration",
+                "Lets the graphics card draw pages. Restart Kev to apply",
+                switch("hardware_acceleration", settings.hardware_acceleration)
+            ),
+            row(
+                "image",
+                "Video compatibility mode",
+                "Turn on if videos stop or stay black, then restart Kev",
+                switch("video_compat", settings.video_compat)
+            ),
+        )
+    } else {
+        String::new()
+    };
+    let privacy = if linux {
+        let mut proxy = format!(
+            "<a class=chip href=\"{}\">Set address</a>",
+            link("proxy", "choose")
+        );
+        if !settings.proxy.is_empty() {
+            proxy += &format!("<a class=chip href=\"{}\">Off</a>", link("proxy", "off"));
+        }
+        let address = if settings.proxy.is_empty() {
+            "Not set".to_string()
+        } else {
+            escape(&settings.proxy)
+        };
+        [
+            row(
+                "shield",
+                "Fingerprint protection",
+                "Makes this computer harder for sites to recognise",
+                switch("fingerprint_protection", settings.fingerprint_protection),
+            ),
+            row(
+                "globe",
+                "Video calls (WebRTC)",
+                "Calls need it, but it can reveal your real address",
+                switch("webrtc", settings.webrtc),
+            ),
+            row(
+                "link",
+                "Proxy",
+                &address,
+                format!("<div class=chips>{proxy}</div>"),
+            ),
+        ]
+        .concat()
+    } else {
+        String::new()
+    };
     let body = format!(
         "<main class=wide><h1>Settings</h1><nav>{nav}</nav><div>\
          <h2 id=s0>Search</h2><div class=card>{}</div>\
          <h2 id=s1>Appearance</h2><div class=card>{}{}{}</div>\
          <h2 id=s2>On startup</h2><div class=card>{}</div>\
-         {computer_search}{saver}<h2 id=s4>Security</h2><div class=card>{}{}{}{}</div>\
-         <h2 id=s5>Privacy</h2><div class=card>{}{}{}</div></div></main>{picker}",
+         {computer_search}{saver}{video}<h2 id=s4>Security</h2><div class=card>{}{}{}{}</div>\
+         <h2 id=s5>Privacy</h2><div class=card>{privacy}{}{}{}</div></div></main>{picker}",
         row(
             "search",
             "Search engine",
@@ -816,6 +879,12 @@ pub fn from_base64(text: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_section_link_stays_on_the_same_page() {
+        assert_eq!(super::page_name("kev://settings#s3"), "kev://settings");
+        assert_eq!(super::page_name("kev://history/"), "kev://history");
+    }
+
     #[test]
     fn base64_is_decoded() {
         assert_eq!(super::from_base64("a2V2IQ==").unwrap(), b"kev!");

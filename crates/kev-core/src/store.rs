@@ -62,6 +62,14 @@ pub struct Settings {
     pub search_commands: bool,
     pub search_brave: bool,
     pub search_images: bool,
+    pub hardware_acceleration: bool,
+    /// Draws video the simple way, for drivers where it stops playing.
+    pub video_compat: bool,
+    pub fingerprint_protection: bool,
+    /// Video calls. Off by default, because it can reveal your real address.
+    pub webrtc: bool,
+    /// For example "socks5://127.0.0.1:9050". Empty means the system's setting.
+    pub proxy: String,
 }
 
 impl Default for Settings {
@@ -81,6 +89,11 @@ impl Default for Settings {
             search_commands: true,
             search_brave: true,
             search_images: true,
+            hardware_acceleration: true,
+            video_compat: false,
+            fingerprint_protection: true,
+            webrtc: false,
+            proxy: String::new(),
         }
     }
 }
@@ -178,6 +191,11 @@ impl Store {
                 "search_commands" => settings.search_commands = value == "on",
                 "search_brave" => settings.search_brave = value == "on",
                 "search_images" => settings.search_images = value == "on",
+                "hardware_acceleration" => settings.hardware_acceleration = value == "on",
+                "video_compat" => settings.video_compat = value == "on",
+                "fingerprint_protection" => settings.fingerprint_protection = value == "on",
+                "webrtc" => settings.webrtc = value == "on",
+                "proxy" => settings.proxy = value.into(),
                 _ => {}
             }
         }
