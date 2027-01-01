@@ -14,8 +14,8 @@ use std::{
 use webkit2gtk::{
     Download, DownloadExt, NetworkProxyMode, NetworkProxySettings, URIRequestExt,
     UserContentInjectedFrames, UserContentManager, UserContentManagerExt, UserScript,
-    UserScriptInjectionTime, WebContext, WebContextExt, WebsiteDataManagerExt,
-    WebsiteDataManagerExtManual, WebsiteDataTypes,
+    UserScriptInjectionTime, WebContext, WebContextExt, WebViewExt, WebsiteData,
+    WebsiteDataManagerExt, WebsiteDataManagerExtManual, WebsiteDataTypes,
 };
 
 const SCRIPT: &str = include_str!("fingerprint.js");
@@ -155,6 +155,49 @@ pub fn new_identity(ui: &Ui) {
             None => finish(),
         }
     });
+}
+
+/// Removes one site's cookies, storage and history, and reloads the page.
+pub fn forget_site(ui: &Ui, host: &str) {
+    let question = format!("Remove cookies, site data and history for {host}?");
+    let host = host.to_string();
+    confirm(ui, &question, "Forget site", move |ui| {
+        ui.store.forget_history(&host);
+        let Some(view) = ui.current() else { return };
+        let manager = view.context().and_then(|c| c.website_data_manager());
+        let Some(manager) = manager else { return };
+        // WebKit wants callbacks that could move threads; they never do
+        let kept = glib::thread_guard::ThreadGuard::new((manager.clone(), view));
+        let name = host.split(':').next().unwrap_or_default().to_string();
+        manager.fetch(
+            WebsiteDataTypes::all(),
+            gtk::gio::Cancellable::NONE,
+            move |found| {
+                let (manager, view) = kept.into_inner();
+                // WebKit lists data by site: google.com also covers mail.google.com
+                let ours: Vec<_> = found
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|data| {
+                        data.name()
+                            .is_some_and(|site| same_site(&name, site.as_str()))
+                    })
+                    .collect();
+                let ours: Vec<&WebsiteData> = ours.iter().collect();
+                let reload = glib::thread_guard::ThreadGuard::new(view);
+                manager.remove(
+                    WebsiteDataTypes::all(),
+                    &ours,
+                    gtk::gio::Cancellable::NONE,
+                    move |_| reload.into_inner().reload(),
+                );
+            },
+        );
+    });
+}
+
+fn same_site(host: &str, site: &str) -> bool {
+    host == site || host.ends_with(&format!(".{site}")) || site.ends_with(&format!(".{host}"))
 }
 
 /// Sends this context's traffic through `address`, or the system's way if it is empty.

@@ -165,6 +165,12 @@ pub fn open(ui: &Ui) {
         settings.clean_links,
         "clean_links",
     );
+    row(
+        "Hide cookie pop-ups",
+        "",
+        settings.cookie_popups,
+        "cookie_popups",
+    );
 
     let status = label(&ui.blocker.status(), "kev-small");
     status.set_line_wrap(true);
@@ -197,7 +203,7 @@ pub fn open(ui: &Ui) {
         ),
         row(
             "Standard time and language",
-            "Needs a restart",
+            "Can stop YouTube. Needs a restart",
             settings.standard_locale,
             "standard_locale",
         ),
@@ -213,6 +219,21 @@ pub fn open(ui: &Ui) {
     }
 
     section(&content, "YOUR DATA");
+    row(
+        "Forget everything on close",
+        "Needs a restart",
+        settings.forget_on_close,
+        "forget_on_close",
+    );
+    if view.uri().is_some_and(|uri| uri.starts_with("http")) {
+        let site = host.clone();
+        let forget = button(
+            "Forget this site",
+            "kev-tonal",
+            Box::new(move |ui| crate::privacy::forget_site(ui, &site)),
+        );
+        content.pack_start(&forget, false, false, 3);
+    }
     pair(
         button(
             "Clear history",

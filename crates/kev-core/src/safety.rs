@@ -138,8 +138,43 @@ impl Guard {
     }
 }
 
-/// Returns the address without tracking parameters, if it had any.
+/// Link wrappers that note your click before sending you on: (start, parameter).
+const BOUNCES: [(&str, &str); 8] = [
+    ("https://www.google.com/url?", "q"),
+    ("https://www.google.com/url?", "url"),
+    ("https://l.facebook.com/l.php?", "u"),
+    ("https://lm.facebook.com/l.php?", "u"),
+    ("https://l.instagram.com/?", "u"),
+    ("https://out.reddit.com/", "url"),
+    ("https://www.youtube.com/redirect?", "q"),
+    ("https://duckduckgo.com/l/?", "uddg"),
+];
+
+/// The page a link wrapper points to.
+fn bounce_target(url: &str) -> Option<String> {
+    BOUNCES
+        .iter()
+        .filter(|(start, _)| url.starts_with(start))
+        .find_map(|(_, name)| {
+            let query = url.split_once('?')?.1.split('#').next()?;
+            let target = query
+                .split('&')
+                .filter_map(|pair| pair.split_once('='))
+                .find_map(|(key, value)| (key == *name).then(|| decode(value)))?;
+            (target.starts_with("https://") || target.starts_with("http://")).then_some(target)
+        })
+}
+
+/// Returns a more private address for `url`, if there is one: tracking
+/// parameters removed, or a link wrapper skipped.
 pub fn clean_url(url: &str) -> Option<String> {
+    if let Some(target) = bounce_target(url) {
+        return Some(strip_trackers(&target).unwrap_or(target));
+    }
+    strip_trackers(url)
+}
+
+fn strip_trackers(url: &str) -> Option<String> {
     let (rest, fragment) = match url.split_once('#') {
         Some((rest, fragment)) => (rest, Some(fragment)),
         None => (url, None),
@@ -287,6 +322,21 @@ mod tests {
         assert!(blocked(&guard, "https://xn--pple-43d.com/", "lookalike"));
         assert!(blocked(&guard, "http://example.com/", "insecure"));
         assert!(!blocked(&guard, "http://192.168.1.1/", "insecure"));
+    }
+
+    #[test]
+    fn link_wrappers_are_skipped() {
+        assert_eq!(
+            clean_url(
+                "https://l.facebook.com/l.php?u=https%3A%2F%2Fa.com%2Fx%3Futm_source%3Df&h=1"
+            )
+            .as_deref(),
+            Some("https://a.com/x")
+        );
+        assert_eq!(
+            clean_url("https://www.google.com/url?q=javascript%3A1"),
+            None
+        );
     }
 
     #[test]

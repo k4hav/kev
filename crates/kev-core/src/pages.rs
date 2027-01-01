@@ -195,14 +195,15 @@ main>form{width:100%;margin-bottom:8px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 ";
 
-/// Hardware acceleration, video compatibility and standard locale as this run started.
-static STARTED: OnceLock<[bool; 3]> = OnceLock::new();
+/// The settings that are read only once, as this run started.
+static STARTED: OnceLock<[bool; 4]> = OnceLock::new();
 
-fn startup_only(settings: &Settings) -> [bool; 3] {
+fn startup_only(settings: &Settings) -> [bool; 4] {
     [
         settings.hardware_acceleration,
         settings.video_compat,
         settings.standard_locale,
+        settings.forget_on_close,
     ]
 }
 
@@ -311,10 +312,10 @@ fn computer(store: &Store, settings: &Settings, token: &str, query: &str) -> Str
             "sudo pacman -S tesseract tesseract-data-eng",
         );
     }
-    if settings.search_brave && !installed("sqlite3") {
+    if settings.search_browsers && !installed("sqlite3") {
         hints += &hint(
             "history",
-            "To include Brave history",
+            "To include other browsers' history",
             "sudo pacman -S sqlite",
         );
     }
@@ -723,9 +724,9 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
             ),
             row(
                 "history",
-                "Brave history",
-                "Include the pages you visited in Brave",
-                switch("search_brave", settings.search_brave)
+                "Browser history",
+                "Also search Brave, Chrome, Firefox, Edge and other browsers",
+                switch("search_browsers", settings.search_browsers)
             ),
             row(
                 "image",
@@ -771,6 +772,18 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
         };
         [
             row(
+                "cookie",
+                "Hide cookie pop-ups",
+                "Removes most cookie consent banners",
+                switch("cookie_popups", settings.cookie_popups),
+            ),
+            row(
+                "trash",
+                "Forget everything on close",
+                "History, cookies and logins last only until you close Kev",
+                switch("forget_on_close", settings.forget_on_close),
+            ),
+            row(
                 "lock",
                 "Tor mode",
                 "All traffic through Tor, nothing kept. Needs the tor service; restarts Kev",
@@ -788,7 +801,7 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
             row(
                 "globe",
                 "Standard time and language",
-                "Sites see UTC and English. Restart Kev to apply",
+                "Sites see UTC and English. YouTube may stop after a minute. Needs a restart",
                 switch("standard_locale", settings.standard_locale),
             ),
             row(

@@ -5,11 +5,16 @@ use std::{fs, path::PathBuf};
 const HISTORY_LIMIT: usize = 2000;
 
 /// (id, name, address that the query is added to)
-pub const SEARCH_ENGINES: [(&str, &str, &str); 4] = [
+pub const SEARCH_ENGINES: [(&str, &str, &str); 5] = [
     ("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q="),
     ("google", "Google", "https://www.google.com/search?q="),
     ("brave", "Brave", "https://search.brave.com/search?q="),
     ("bing", "Bing", "https://www.bing.com/search?q="),
+    (
+        "startpage",
+        "Startpage",
+        "https://www.startpage.com/sp/search?query=",
+    ),
 ];
 
 /// Material 3 accent colors.
@@ -60,7 +65,11 @@ pub struct Settings {
     pub background: String,
     /// What the computer search looks at, besides files.
     pub search_commands: bool,
-    pub search_brave: bool,
+    /// Include other browsers' history in the computer search.
+    pub search_browsers: bool,
+    pub cookie_popups: bool,
+    /// Keep history, cookies and site data in memory only.
+    pub forget_on_close: bool,
     pub search_images: bool,
     pub hardware_acceleration: bool,
     /// Draws video the simple way, for drivers where it stops playing.
@@ -72,7 +81,8 @@ pub struct Settings {
     pub proxy: String,
     /// Everything through Tor, nothing kept on disk. Applies from the next start.
     pub tor: bool,
-    /// Tells sites the time zone is UTC and the language is English.
+    /// Tells sites the time zone is UTC and the language is English. Off by
+    /// default: YouTube can stop playing after about a minute with it on.
     pub standard_locale: bool,
 }
 
@@ -91,7 +101,9 @@ impl Default for Settings {
             clean_links: true,
             background: "shapes".into(),
             search_commands: true,
-            search_brave: true,
+            search_browsers: true,
+            cookie_popups: true,
+            forget_on_close: false,
             search_images: true,
             hardware_acceleration: true,
             video_compat: false,
@@ -99,7 +111,7 @@ impl Default for Settings {
             webrtc: false,
             proxy: String::new(),
             tor: false,
-            standard_locale: true,
+            standard_locale: false,
         }
     }
 }
@@ -205,7 +217,10 @@ impl Store {
                 "clean_links" => settings.clean_links = value == "on",
                 "background" => settings.background = value.into(),
                 "search_commands" => settings.search_commands = value == "on",
-                "search_brave" => settings.search_brave = value == "on",
+                // The old name is still read
+                "search_brave" | "search_browsers" => settings.search_browsers = value == "on",
+                "cookie_popups" => settings.cookie_popups = value == "on",
+                "forget_on_close" => settings.forget_on_close = value == "on",
                 "search_images" => settings.search_images = value == "on",
                 "hardware_acceleration" => settings.hardware_acceleration = value == "on",
                 "video_compat" => settings.video_compat = value == "on",
@@ -330,6 +345,13 @@ impl Store {
             },
         );
         pages.truncate(HISTORY_LIMIT);
+        Self::write_pages(self.data.join("history.tsv"), &pages);
+    }
+
+    /// Removes the visits to one site from the history.
+    pub fn forget_history(&self, host: &str) {
+        let mut pages = self.history();
+        pages.retain(|p| host_of(&p.url) != host);
         Self::write_pages(self.data.join("history.tsv"), &pages);
     }
 

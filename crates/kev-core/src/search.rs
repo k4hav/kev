@@ -77,7 +77,7 @@ pub fn search(store: &Store, query: &str) -> Vec<(&'static str, Vec<Hit>)> {
         ),
         (
             "Browser history",
-            browsing(store, &home, &words, settings.search_brave),
+            browsing(store, &home, &words, settings.search_browsers),
         ),
     ]
 }
@@ -120,39 +120,151 @@ fn commands(home: &Path, words: &[String]) -> Vec<Hit> {
     hits
 }
 
-/// kev's own history, then Brave's (read with the sqlite3 tool, from a copy).
-fn browsing(store: &Store, home: &Path, words: &[String], brave_too: bool) -> Vec<Hit> {
-    let mut pages: Vec<(String, String)> = store
+/// Chromium-based browsers, relative to a config folder.
+const CHROMIUM: [(&str, &str); 7] = [
+    ("Brave", "BraveSoftware/Brave-Browser"),
+    ("Chrome", "google-chrome"),
+    ("Chromium", "chromium"),
+    ("Edge", "microsoft-edge"),
+    ("Vivaldi", "vivaldi"),
+    ("Opera", "opera"),
+    ("Thorium", "thorium"),
+];
+
+/// Firefox-based browsers, relative to the home folder.
+const FIREFOX: [(&str, &str); 7] = [
+    ("Firefox", ".mozilla/firefox"),
+    ("Firefox", ".config/mozilla/firefox"),
+    ("Firefox", "snap/firefox/common/.mozilla/firefox"),
+    ("LibreWolf", ".librewolf"),
+    ("Zen", ".zen"),
+    ("Floorp", ".floorp"),
+    ("Waterfox", ".waterfox"),
+];
+
+// Both give: seconds since 1970, address, title
+const CHROMIUM_QUERY: &str = "select last_visit_time / 1000000 - 11644473600, url, \
+     replace(replace(title, char(9), ' '), char(10), ' ') from urls \
+     order by last_visit_time desc limit 20000";
+const FIREFOX_QUERY: &str = "select last_visit_date / 1000000, url, \
+     replace(replace(coalesce(title, ''), char(9), ' '), char(10), ' ') from moz_places \
+     where last_visit_date is not null order by last_visit_date desc limit 20000";
+
+struct Visit {
+    time: i64,
+    url: String,
+    title: String,
+    browser: &'static str,
+}
+
+fn folders(path: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(path).into_iter().flatten().flatten();
+    entries.map(|e| e.path()).filter(|p| p.is_dir()).collect()
+}
+
+/// Every history database of every profile: (browser, file, query).
+fn history_files(home: &Path) -> Vec<(&'static str, PathBuf, &'static str)> {
+    // Normal installs, then Flatpak ones, which have a home of their own
+    let apps = folders(&home.join(".var/app"));
+    let mut configs = vec![home.join(".config"), home.join("snap/chromium/common")];
+    configs.extend(apps.iter().map(|app| app.join("config")));
+    let mut found = Vec::new();
+    for config in &configs {
+        for (browser, place) in CHROMIUM {
+            let root = config.join(place);
+            for profile in folders(&root).into_iter().chain([root.clone()]) {
+                let file = profile.join("History");
+                if file.is_file() {
+                    found.push((browser, file, CHROMIUM_QUERY));
+                }
+            }
+        }
+    }
+    for base in std::iter::once(home.to_path_buf()).chain(apps) {
+        for (browser, place) in FIREFOX {
+            for profile in folders(&base.join(place)) {
+                let file = profile.join("places.sqlite");
+                if file.is_file() {
+                    found.push((browser, file, FIREFOX_QUERY));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Reads a database with the sqlite3 tool, from a copy: a running browser locks its own.
+fn read_history(copy: &Path, browser: &'static str, file: &Path, query: &str) -> Vec<Visit> {
+    // Recent visits may still be in the "-wal" file next to the database
+    let beside = |path: &Path| {
+        let mut name = path.as_os_str().to_owned();
+        name.push("-wal");
+        PathBuf::from(name)
+    };
+    if fs::copy(file, copy).is_err() {
+        return Vec::new();
+    }
+    let _ = fs::copy(beside(file), beside(copy));
+    let output = Command::new("sqlite3")
+        .args(["-separator", "\t"])
+        .arg(copy)
+        .arg(query)
+        .output();
+    for used in [copy.to_path_buf(), beside(copy)] {
+        let _ = fs::remove_file(used);
+    }
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, '\t');
+            Some(Visit {
+                time: fields.next()?.parse().ok()?,
+                url: fields.next()?.into(),
+                title: fields.next()?.into(),
+                browser,
+            })
+        })
+        .collect()
+}
+
+/// kev's own history, then that of the other browsers, newest first.
+fn browsing(store: &Store, home: &Path, words: &[String], others_too: bool) -> Vec<Hit> {
+    let mut visits: Vec<Visit> = store
         .history()
         .into_iter()
-        .map(|p| (p.url, p.title))
+        .map(|p| Visit {
+            time: 0,
+            url: p.url,
+            title: p.title,
+            browser: "Kev",
+        })
         .collect();
-    let brave = home.join(".config/BraveSoftware/Brave-Browser/Default/History");
-    let copy = store.data_dir().join("brave-history.tmp");
-    if brave_too && fs::copy(brave, &copy).is_ok() {
-        let output = Command::new("sqlite3")
-            .args(["-separator", "\t"])
-            .arg(&copy)
-            .arg("select url, title from urls order by last_visit_time desc limit 20000")
-            .output();
-        if let Ok(output) = output {
-            let text = String::from_utf8_lossy(&output.stdout);
-            pages.extend(
-                text.lines()
-                    .filter_map(|line| line.split_once('\t'))
-                    .map(|(url, title)| (url.to_string(), title.to_string())),
-            );
+    let own = visits.len();
+    if others_too {
+        let copy = store.data_dir().join("other-history.tmp");
+        for (browser, file, query) in history_files(home) {
+            visits.extend(read_history(&copy, browser, &file, query));
         }
-        let _ = fs::remove_file(copy);
+        visits[own..].sort_by_key(|visit| std::cmp::Reverse(visit.time));
     }
     let mut seen = HashSet::new();
-    pages
+    visits
         .iter()
-        .filter(|(url, title)| {
-            matches(&format!("{title} {url}"), words) && seen.insert(url.clone())
+        .filter(|visit| {
+            let web = visit.url.starts_with("http");
+            web && matches(&format!("{} {}", visit.title, visit.url), words)
+                && seen.insert(visit.url.clone())
         })
-        .take(PER_GROUP)
-        .map(|(url, title)| web_hit(url, title))
+        // Room for more than one browser
+        .take(PER_GROUP * 2)
+        .map(|visit| {
+            let mut hit = web_hit(&visit.url, &visit.title);
+            hit.detail = format!("{}  ·  {}", visit.browser, visit.url);
+            hit
+        })
         .collect()
 }
 
@@ -250,4 +362,26 @@ fn screenshots(store: &Store, mut images: Vec<PathBuf>, words: &[String]) -> Vec
         }
     }
     hits
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn history_of_other_browsers_is_found() {
+        let home = std::env::temp_dir().join(format!("kev-history-{}", std::process::id()));
+        for file in [
+            ".config/google-chrome/Profile 1/History",
+            ".config/opera/History",
+            ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser/Default/History",
+            ".mozilla/firefox/abc.default/places.sqlite",
+        ] {
+            let file = home.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        let mut found: Vec<&str> = super::history_files(&home).iter().map(|f| f.0).collect();
+        found.sort_unstable();
+        assert_eq!(found, ["Brave", "Chrome", "Firefox", "Opera"]);
+        std::fs::remove_dir_all(home).unwrap();
+    }
 }

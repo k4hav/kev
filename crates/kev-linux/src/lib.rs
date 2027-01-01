@@ -50,17 +50,25 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
         .with_title("kev")
+        // Dialogs are dark too
+        .with_theme(Some(tao::window::Theme::Dark))
         .with_inner_size(tao::dpi::LogicalSize::new(1200.0, 800.0))
         .build(&event_loop)?;
     let vbox = window.default_vbox().ok_or("GTK box not found")?;
 
     store.stop_downloads();
+    // Nothing from earlier runs stays behind either
+    if store.settings().forget_on_close {
+        store.clear_history();
+        store.save_session(&[]);
+        let _ = std::fs::remove_file(store.data_dir().join("cookies.sqlite"));
+    }
     theme::apply(store.settings().colors());
     // Native GTK widgets: lighter than an HTML toolbar, and web pages cannot touch them
     let ui = Ui::new(vbox, window.gtk_window().clone().upcast(), store);
 
-    // Tor mode keeps everything in memory
-    let context = if media::tor() {
+    // Tor mode and "forget on close" keep everything in memory
+    let context = if media::tor() || ui.store.settings().forget_on_close {
         WebContext::new_ephemeral()
     } else {
         WebContext::new()
@@ -92,6 +100,8 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
     if start.is_empty() {
         start.push(kev_core::HOME_PAGE.to_string());
     }
+    ui.blocker
+        .set_cookie_popups(ui.store.settings().cookie_popups);
     let u = ui.clone();
     ui.blocker.clone().start(move || {
         u.refresh_blocking(&first);

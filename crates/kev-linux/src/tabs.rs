@@ -386,6 +386,7 @@ impl Ui {
     fn apply_settings(&self) {
         let settings = self.store.settings();
         theme::apply(settings.colors());
+        self.blocker.set_cookie_popups(settings.cookie_popups);
         for context in self.normal.get().into_iter().chain(self.private.get()) {
             crate::apply_privacy(context, settings.third_party_cookies);
             let proxy = crate::privacy::proxy_address(&settings, &self.token);

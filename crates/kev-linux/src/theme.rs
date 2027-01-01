@@ -80,6 +80,16 @@ switch:checked slider { background: @on_primary; }
 switch image { color: transparent; }
 
 tooltip, tooltip.background { background: @container_high; color: @on_surface; border-radius: 8px; }
+dialog, messagedialog, dialog .dialog-action-box, dialog box { background: @container_high;
+  color: @on_surface; }
+dialog button, messagedialog button { background: alpha(white, 0.06); background-image: none; color: @on_surface;
+  border: 1px solid @line; border-radius: 10px; box-shadow: none; text-shadow: none;
+  -gtk-icon-shadow: none; margin: 6px; padding: 7px 14px; }
+dialog button:hover, messagedialog button:hover { background: alpha(white, 0.12); }
+dialog button:focus, messagedialog button:focus { border-color: @primary; }
+dialog entry { background: alpha(black, 0.3); color: @on_surface; caret-color: @primary;
+  border: 1px solid @line; border-radius: 10px; box-shadow: none; min-height: 34px; }
+dialog image, messagedialog image { -gtk-icon-shadow: none; color: @primary; }
 treeview.view { background: @container; color: @on_surface; }
 treeview.view:selected, treeview.view:hover { background: @primary_container; color: @on_surface; }
 ";

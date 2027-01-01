@@ -30,6 +30,11 @@ const LISTS: [(&str, &str); 2] = [
         "https://easylist.to/easylist/easyprivacy.txt",
     ),
 ];
+/// Used when cookie pop-ups are to be hidden.
+const COOKIE_LIST: (&str, &str) = (
+    "cookies.txt",
+    "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
+);
 /// Lists older than this are downloaded again.
 const MAX_AGE: Duration = Duration::from_secs(4 * 24 * 60 * 60);
 
@@ -56,11 +61,20 @@ struct State {
     filters: RefCell<Vec<Filter>>,
     status: RefCell<String>,
     busy: Cell<bool>,
+    cookie_popups: Cell<bool>,
 }
 
 impl Blocker {
     pub fn status(&self) -> String {
         self.0.status.borrow().clone()
+    }
+
+    /// Chooses whether the rules also hide cookie pop-ups, and rebuilds them if
+    /// that differs from what they were built with.
+    pub fn set_cookie_popups(&self, hide: bool) {
+        if self.0.cookie_popups.replace(hide) != hide && !self.0.filters.borrow().is_empty() {
+            self.update(false);
+        }
     }
 
     /// Turns blocking on or off for one tab. It takes effect for the next requests.
@@ -131,9 +145,12 @@ impl Blocker {
         self.set_status("Updating filter lists...");
         let (send, receive) = mpsc::channel();
         let have_rules = !self.0.filters.borrow().is_empty();
+        let cookies = self.0.cookie_popups.get();
         std::thread::spawn(move || {
-            let changed = download_lists(force);
-            let rules = (changed || force || !have_rules).then(rules_json);
+            let changed = download_lists(force, cookies);
+            let built = std::fs::read_to_string(variant_file()).unwrap_or_default();
+            let stale = built != variant(cookies);
+            let rules = (changed || force || stale || !have_rules).then(|| rules_json(cookies));
             send.send(rules)
         });
 
@@ -141,7 +158,9 @@ impl Blocker {
         glib::timeout_add_local(Duration::from_millis(100), move || {
             match receive.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
-                Ok(Some(Some((parts, count)))) => blocker.compile(parts, count, Vec::new()),
+                Ok(Some(Some((parts, count)))) => {
+                    blocker.compile(parts, count, cookies, Vec::new())
+                }
                 Ok(None) => blocker.finish("Filter lists are up to date"),
                 _ => blocker.finish("Could not build the rules"),
             }
@@ -150,13 +169,18 @@ impl Blocker {
     }
 
     /// Compiles the parts one after another, then switches to the new set.
-    fn compile(&self, mut parts: Vec<String>, count: usize, mut saved: Vec<Filter>) {
+    fn compile(&self, mut parts: Vec<String>, count: usize, cookies: bool, mut saved: Vec<Filter>) {
         if parts.is_empty() {
             let _ = std::fs::write(count_file(), saved.len().to_string());
             self.set_filters(saved);
             release_memory();
+            let _ = std::fs::write(variant_file(), variant(cookies));
             self.finish(&format!("{count} blocking rules active"));
             eprintln!("kev: ad blocker ready ({count} rules)");
+            // The setting may have changed while the rules were being built
+            if self.0.cookie_popups.get() != cookies {
+                self.update(false);
+            }
             return;
         }
         let Some(store) = Store::open() else {
@@ -167,7 +191,7 @@ impl Blocker {
         store.save(filter_id(saved.len()), json, move |result| match result {
             Ok(filter) => {
                 saved.push(filter);
-                blocker.compile(parts, count, saved);
+                blocker.compile(parts, count, cookies, saved);
             }
             Err(error) => {
                 eprintln!("kev: ad blocker failed: {error}");
@@ -208,13 +232,13 @@ fn release_memory() {
 }
 
 /// Uses the system `curl`. Returns true if any list was replaced.
-fn download_lists(force: bool) -> bool {
+fn download_lists(force: bool, cookies: bool) -> bool {
     let dir = data_dir().join("lists");
     if std::fs::create_dir_all(&dir).is_err() {
         return false;
     }
     let mut changed = false;
-    for (name, url) in LISTS {
+    for (name, url) in LISTS.into_iter().chain(cookies.then_some(COOKIE_LIST)) {
         let path = dir.join(name);
         if !force && is_recent(&path) {
             continue;
@@ -251,6 +275,14 @@ fn is_recent(path: &Path) -> bool {
     })
 }
 
+fn variant(cookies: bool) -> &'static str {
+    if cookies { "cookies" } else { "plain" }
+}
+
+fn variant_file() -> std::path::PathBuf {
+    data_dir().join("filter-variant")
+}
+
 fn count_file() -> std::path::PathBuf {
     data_dir().join("filter-count")
 }
@@ -260,11 +292,12 @@ fn filter_id(number: usize) -> CString {
 }
 
 /// Converts all lists to WebKit's JSON format, split into parts. Also returns the rule count.
-fn rules_json() -> Option<(Vec<String>, usize)> {
+fn rules_json(cookies: bool) -> Option<(Vec<String>, usize)> {
     let mut set = FilterSet::new(true);
     set.add_filter_list(BUILT_IN, ParseOptions::default());
     let dir = data_dir();
-    let downloaded = LISTS.iter().map(|(name, _)| dir.join("lists").join(name));
+    let lists = LISTS.into_iter().chain(cookies.then_some(COOKIE_LIST));
+    let downloaded = lists.map(|(name, _)| dir.join("lists").join(name));
     // filters.txt holds the user's own rules
     for path in downloaded.chain([dir.join("filters.txt")]) {
         if let Ok(text) = std::fs::read_to_string(path) {
