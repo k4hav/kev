@@ -5,7 +5,10 @@ use crate::{
     store::{ACCENTS, DownloadState, SEARCH_ENGINES, Settings, Store, host_of},
 };
 use std::hash::{BuildHasher, RandomState};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicI32, Ordering},
+};
 
 /// Rounded line icons on a 24x24 grid.
 pub fn icon(name: &str, color: &str) -> String {
@@ -104,97 +107,115 @@ fn shell(title: &str, settings: &Settings, body: &str) -> String {
 
 const CSS: &str = "
 *{box-sizing:border-box}
+:root{--bg:#0c0d10;--card:#141519;--line:#ffffff14;--soft:#ffffff0a;--muted:#918f9c}
 html{scroll-behavior:smooth}
-body{margin:0;min-height:100vh;background:#0f1014;color:#e8e7ee;font:15px system-ui,sans-serif}
+body{margin:0;min-height:100vh;background:var(--bg);color:#ececf1;font:14px/1.45 Inter,system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
 svg{flex:none}
-@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
-@keyframes pop{from{opacity:0;transform:scale(.6) rotate(-40deg)}to{opacity:1}}
-h1{font-size:40px;font-weight:800;letter-spacing:-1px;margin:0 0 24px}
-h2{font-size:15px;font-weight:700;color:var(--p);margin:30px 0 10px 12px;scroll-margin-top:24px}
-main{max-width:720px;margin:0 auto;padding:48px 20px;animation:rise .35s ease-out}
-.wide{max-width:960px;display:grid;grid-template-columns:200px 1fr;gap:28px;align-items:start}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+h1{font-size:30px;font-weight:700;letter-spacing:-.8px;margin:0 0 24px}
+h2{font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);
+  margin:30px 0 10px 4px;scroll-margin-top:24px}
+main{max-width:720px;margin:0 auto;padding:48px 20px 96px;animation:rise .3s ease-out}
+.wide{max-width:940px;display:grid;grid-template-columns:196px 1fr;gap:32px;align-items:start}
 .wide h1{grid-column:1/-1;margin:0}
 .wide h2:first-child{margin-top:0}
-nav{position:sticky;top:24px;display:flex;flex-direction:column;gap:4px}
-nav a{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:999px;font-weight:600;
-  transition:background .2s,border-radius .3s cubic-bezier(.34,1.56,.64,1)}
-nav a:hover{background:var(--c);border-radius:14px}
+nav{position:sticky;top:24px;display:flex;flex-direction:column;gap:2px}
+nav a{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:10px;font-weight:500;
+  color:#c3c1cd;transition:background .15s,color .15s}
+nav a svg{width:18px;height:18px;opacity:.75}
+nav a:hover{background:var(--soft);color:#fff}
 @media(max-width:760px){.wide{display:block}nav{display:none}.wide h1{margin-bottom:12px}}
-.card{display:flex;flex-direction:column;gap:3px;border-radius:28px;overflow:hidden}
-.row{display:flex;align-items:center;gap:16px;padding:16px 20px;background:#1a1b22;border-radius:6px;
-  flex-wrap:wrap;transition:border-radius .25s,background .2s}
-a.row:hover{background:#23242e;border-radius:20px}
-.row .text{flex:1;min-width:180px;font-weight:600;overflow-wrap:anywhere}
-.row small{display:block;color:#b9b6c4;font-weight:400;margin-top:3px}
-.lead{width:42px;height:42px;border-radius:14px;background:var(--c);display:grid;place-items:center;flex:none}
+.card{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:16px;overflow:hidden;
+  background:var(--card);box-shadow:0 1px 0 #ffffff08 inset,0 12px 32px #0004}
+.row{display:flex;align-items:center;gap:14px;padding:14px 18px;flex-wrap:wrap;transition:background .15s}
+.row+.row{border-top:1px solid var(--line)}
+a.row:hover{background:var(--soft)}
+.row .text{flex:1;min-width:180px;font-weight:550;overflow-wrap:anywhere}
+.row small{display:block;color:var(--muted);font-weight:400;font-size:13px;margin-top:2px}
+.lead{width:36px;height:36px;border-radius:10px;background:var(--soft);border:1px solid var(--line);
+  display:grid;place-items:center;flex:none}
+.lead svg{width:18px;height:18px;stroke:var(--p)}
 .empty{display:flex;flex-direction:column;align-items:center;gap:14px;padding:56px 20px;
-  background:#1a1b22;border-radius:28px;color:#b9b6c4}
+  background:var(--card);border:1px solid var(--line);border-radius:16px;color:var(--muted)}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
-.chip{padding:10px 18px;border-radius:999px;background:#ffffff12;font-weight:600;border:0;cursor:pointer;
-  color:inherit;font-family:inherit;font-size:inherit;
-  transition:border-radius .25s cubic-bezier(.34,1.56,.64,1),background .2s}
-.chip:hover{background:#ffffff22}
-.chip:active{border-radius:10px}
-.chip.on{background:var(--p);color:var(--op);border-radius:14px}
+.chip{padding:7px 14px;border-radius:999px;background:var(--soft);border:1px solid var(--line);
+  font-weight:550;cursor:pointer;color:inherit;font-family:inherit;font-size:13px;transition:background .15s}
+.chip:hover{background:#ffffff18}
+.chip.on{background:var(--p);border-color:var(--p);color:var(--op)}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px}
 .top h1{margin:0}
-.dot{width:36px;height:36px;border-radius:50%;padding:0;border:3px solid transparent}
-.dot.on{border-color:#fff;border-radius:12px}
-.switch{width:52px;height:32px;border-radius:999px;background:#49454f;position:relative;flex:none;
+.dot{width:28px;height:28px;border-radius:50%;padding:0;border:3px solid var(--card)}
+.dot.on{box-shadow:0 0 0 2px #fff}
+.switch{width:42px;height:24px;border-radius:999px;background:#ffffff1f;position:relative;flex:none;
   transition:background .2s}
-.switch::after{content:'';position:absolute;top:6px;left:6px;width:20px;height:20px;
-  border-radius:50%;background:#cac4d0;transition:.3s cubic-bezier(.34,1.56,.64,1)}
+.switch::after{content:'';position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;
+  background:#fff;box-shadow:0 1px 4px #0006;transition:left .2s ease}
 .switch.on{background:var(--p)}
-.switch.on::after{left:22px;top:4px;width:24px;height:24px;background:var(--op)}
-.home{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;
-  min-height:100vh;gap:12px;padding:20px 20px 10vh;overflow:hidden}
-.home>*{position:relative;animation:rise .45s cubic-bezier(.2,.9,.3,1.2) backwards}
-.home>h1{animation-delay:.05s}.home>form{animation-delay:.1s}
+.switch.on::after{left:21px;background:var(--op)}
+.restart{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);display:flex;align-items:center;
+  gap:18px;padding:10px 10px 10px 20px;background:#1d1e25;border:1px solid var(--line);
+  border-radius:999px;box-shadow:0 16px 40px #000a;white-space:nowrap;font-weight:550;z-index:2}
+.home{position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;min-height:100vh;padding:20px 20px 12vh;overflow:hidden}
+.home>*{position:relative;animation:rise .4s ease-out backwards}
+.home.glow::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:radial-gradient(60% 55% at 50% -5%,var(--c),transparent 70%),
+  radial-gradient(40% 35% at 85% 105%,var(--c),transparent 75%);opacity:.55}
 .home.picture{background:linear-gradient(#0000004d,#00000080),var(--w) center/cover no-repeat fixed}
-.home>.shape{position:absolute;fill:var(--c);pointer-events:none;
-  animation:pop .8s cubic-bezier(.2,.9,.3,1.3) backwards}
-.shape.a{width:420px;right:-130px;top:-130px;opacity:.38}
-.shape.b{width:330px;left:-110px;bottom:-90px;opacity:.26;animation-delay:.08s}
-.shape.c{width:96px;left:14%;top:16%;opacity:.3;animation-delay:.16s}
-.orb{width:76px;height:76px;border-radius:28px 28px 28px 10px;display:grid;place-items:center;
-  font:800 38px system-ui;color:var(--op);background:var(--p);margin-bottom:6px}
-.greet{color:var(--p);font-size:15px;font-weight:600}
-.home h1{font-size:38px;margin:0 0 16px;text-align:center}
-form{display:flex;align-items:center;gap:12px;width:min(620px,100%);height:64px;padding:0 8px 0 24px;
-  background:#1e1f28;border:2px solid transparent;border-radius:999px;box-shadow:0 10px 30px #0006;
-  transition:border-color .2s,transform .3s cubic-bezier(.34,1.56,.64,1)}
-form:focus-within{border-color:var(--p);transform:scale(1.02)}
-form input{flex:1;min-width:0;background:none;border:0;outline:0;color:inherit;font:inherit;font-size:17px}
-form button{border:0;border-radius:999px;width:56px;height:48px;display:grid;place-items:center;
-  background:var(--p);cursor:pointer;flex:none;transition:border-radius .25s cubic-bezier(.34,1.56,.64,1)}
-form button:hover{border-radius:16px}
-.home>.corner{position:fixed;right:18px;bottom:18px;padding:16px;border-radius:20px;background:var(--c);
-  display:flex;transition:border-radius .3s,transform .3s}
-.corner:hover{border-radius:999px;transform:rotate(45deg)}
+.mark{font-size:64px;font-weight:800;letter-spacing:-4px;line-height:1;padding-right:4px;
+  background:linear-gradient(180deg,#fff 30%,var(--p));-webkit-background-clip:text;
+  background-clip:text;color:transparent}
+.greet{color:var(--muted);font-size:15px;margin:10px 0 28px}
+.picture .greet{color:#fffc;text-shadow:0 1px 8px #000a}
+.home .chips{gap:2px;padding:3px;border-radius:999px;background:#141519cc;border:1px solid var(--line);
+  margin-bottom:14px}
+.home .chip{background:none;border-color:transparent;color:var(--muted)}
+.home .chip.on{background:#ffffff17;color:#fff}
+form{display:flex;align-items:center;gap:12px;width:min(600px,100%);height:56px;padding:0 7px 0 20px;
+  background:#17181ee6;border:1px solid var(--line);border-radius:999px;box-shadow:0 18px 50px #0007;
+  transition:border-color .2s,box-shadow .2s}
+form:focus-within{border-color:var(--p);box-shadow:0 0 0 4px #ffffff0d,0 18px 50px #0008}
+form input{flex:1;min-width:0;background:none;border:0;outline:0;color:inherit;font:inherit;font-size:16px}
+form button{border:0;border-radius:50%;width:42px;height:42px;display:grid;place-items:center;
+  background:var(--p);cursor:pointer;flex:none}
+.home>.corner{position:fixed;right:18px;bottom:18px;padding:11px;border-radius:12px;background:#141519cc;
+  border:1px solid var(--line);display:flex}
+.corner:hover{background:#1f2027}
+.corner svg{width:20px;height:20px}
 [hidden]{display:none!important}
 main>form{width:100%;margin-bottom:8px}
 .filters{margin-top:18px}
 .hint{margin-top:16px}
 .wait{display:flex;align-items:center;gap:12px;margin:18px 8px;color:var(--p);font-weight:600}
-.wait i{width:22px;height:22px;background:var(--p);border-radius:8px;animation:spin 1s linear infinite}
-@keyframes spin{50%{border-radius:50%}to{transform:rotate(360deg)}}
+.wait i{width:18px;height:18px;border:2px solid var(--line);border-top-color:var(--p);border-radius:50%;
+  animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 ";
 
-/// A flower-like Material 3 Expressive shape with `bumps` rounded points.
-fn cookie(class: &str, bumps: u32, depth: f64) -> String {
-    let points: Vec<String> = (0..144)
-        .map(|step| {
-            let angle = f64::from(step) / 144.0 * std::f64::consts::TAU;
-            let radius = 100.0 * (1.0 + depth * (angle * f64::from(bumps)).cos()) / (1.0 + depth);
-            format!("{:.1},{:.1}", radius * angle.cos(), radius * angle.sin())
-        })
-        .collect();
-    format!(
-        "<svg class=\"shape {class}\" viewBox=\"-100 -100 200 200\"><polygon points=\"{}\"/></svg>",
-        points.join(" ")
-    )
+/// Hardware acceleration, video compatibility and standard locale as this run started.
+static STARTED: OnceLock<[bool; 3]> = OnceLock::new();
+
+fn startup_only(settings: &Settings) -> [bool; 3] {
+    [
+        settings.hardware_acceleration,
+        settings.video_compat,
+        settings.standard_locale,
+    ]
+}
+
+/// Records the settings that only take effect when Kev starts.
+pub fn remember_start(settings: &Settings) {
+    let _ = STARTED.set(startup_only(settings));
+}
+
+/// Whether a saved setting is still waiting for a restart.
+pub fn needs_restart(settings: &Settings) -> bool {
+    STARTED
+        .get()
+        .is_some_and(|started| *started != startup_only(settings))
 }
 
 static UTC_OFFSET: AtomicI32 = AtomicI32::new(0);
@@ -452,18 +473,13 @@ fn home(store: &Store, settings: &Settings) -> String {
     let version = changed
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
-    let (class, style, shapes) = match (settings.background.as_str(), version) {
+    let (class, style) = match (settings.background.as_str(), version) {
         ("picture", Some(version)) => (
             "home picture",
             format!("--w:url({address}?v={})", version.as_millis()),
-            String::new(),
         ),
-        ("plain", _) => ("home", String::new(), String::new()),
-        _ => (
-            "home",
-            String::new(),
-            cookie("a", 12, 0.07) + &cookie("b", 4, 0.16) + &cookie("c", 7, 0.12),
-        ),
+        ("plain", _) => ("home", String::new()),
+        _ => ("home glow", String::new()),
     };
     // Only Linux has the computer search
     let scope = if cfg!(target_os = "linux") {
@@ -479,8 +495,8 @@ fn home(store: &Store, settings: &Settings) -> String {
     };
     let offset = UTC_OFFSET.load(Ordering::Relaxed);
     let body = format!(
-        "<div class=\"{class}\" style=\"{style}\">{shapes}<div class=greet id=g></div>\
-         <h1>What are you looking for?</h1>\
+        "<div class=\"{class}\" style=\"{style}\"><div class=mark>kev</div>\
+         <div class=greet id=g></div>\
          {scope}<form id=f action=\"{action}\">{search}<input id=q name=q placeholder=\"Search the web\" required autocomplete=off>\
          <button title=Search>{go}</button></form>\
          <a class=corner href=\"kev://settings\" title=Settings>{gear}</a></div>\
@@ -624,7 +640,7 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
             )
         })
         .collect();
-    let mut backgrounds: String = [("shapes", "Shapes"), ("plain", "Plain")]
+    let mut backgrounds: String = [("shapes", "Glow"), ("plain", "Plain")]
         .iter()
         .map(|(id, name)| {
             let on = if *id == settings.background {
@@ -798,13 +814,22 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
     } else {
         String::new()
     };
+    let restart = if needs_restart(settings) {
+        format!(
+            "<div class=restart>Restart Kev to apply your changes\
+             <a class=\"chip on\" href=\"{}\">Restart now</a></div>",
+            link("restart", "now")
+        )
+    } else {
+        String::new()
+    };
     let body = format!(
         "<main class=wide><h1>Settings</h1><nav>{nav}</nav><div>\
          <h2 id=s0>Search</h2><div class=card>{}</div>\
          <h2 id=s1>Appearance</h2><div class=card>{}{}{}</div>\
          <h2 id=s2>On startup</h2><div class=card>{}</div>\
          {computer_search}{saver}{video}<h2 id=s4>Security</h2><div class=card>{}{}{}{}</div>\
-         <h2 id=s5>Privacy</h2><div class=card>{privacy}{}{}{}</div></div></main>{picker}",
+         <h2 id=s5>Privacy</h2><div class=card>{privacy}{}{}{}</div></div></main>{restart}{picker}",
         row(
             "search",
             "Search engine",
@@ -820,7 +845,7 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
         row(
             "image",
             "New tab background",
-            "Shapes, plain, or your own wallpaper",
+            "A soft glow, plain, or your own wallpaper",
             format!("<div class=chips>{backgrounds}</div>")
         ),
         row(
@@ -914,6 +939,15 @@ mod tests {
     fn a_section_link_stays_on_the_same_page() {
         assert_eq!(super::page_name("kev://settings#s3"), "kev://settings");
         assert_eq!(super::page_name("kev://history/"), "kev://history");
+    }
+
+    #[test]
+    fn a_startup_setting_asks_for_a_restart() {
+        let mut settings = crate::store::Settings::default();
+        super::remember_start(&settings);
+        assert!(!super::needs_restart(&settings));
+        settings.hardware_acceleration = !settings.hardware_acceleration;
+        assert!(super::needs_restart(&settings));
     }
 
     #[test]

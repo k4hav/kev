@@ -2,6 +2,8 @@
 #![cfg(target_os = "linux")]
 
 mod adblock;
+mod bookmarks;
+mod centre;
 mod downloads;
 mod media;
 mod offline;
@@ -32,11 +34,16 @@ const BLOCKER_NOTE: &str = "Blocks ads and trackers with EasyList and EasyPrivac
 
 /// Opens the browser window and runs until it is closed.
 pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    // Set by the "Restart" button, to bring the open tabs back
+    let resume = std::env::var_os(privacy::RESUME).is_some();
+    // SAFETY: there is only one thread this early.
+    unsafe { std::env::remove_var(privacy::RESUME) };
     let store = Store::new(
         glib::user_config_dir().join("kev"),
         glib::user_data_dir().join("kev"),
     );
     media::prepare(&store.settings());
+    pages::remember_start(&store.settings());
     // Before the block lists are fetched
     kev_core::net::set_proxy(store.settings().network_proxy());
 
@@ -75,7 +82,8 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
 
     // The command line page, else last time's tabs, else the new tab page
     let search = ui.store.settings().search_url();
-    let restore = ui.store.settings().restore_tabs;
+    // Tor mode never brings back tabs from a normal session
+    let restore = ui.store.settings().restore_tabs || (resume && !media::tor());
     let mut start: Vec<String> = match input {
         Some(input) => vec![kev_core::normalize_url(Some(&input), search)],
         None if restore => ui.store.session(),

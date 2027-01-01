@@ -284,6 +284,33 @@ impl Store {
         Self::write_pages(self.config.join("bookmarks.tsv"), &pages);
     }
 
+    pub fn remove_bookmark(&self, url: &str) {
+        let mut pages = self.bookmarks();
+        pages.retain(|p| p.url != url);
+        Self::write_pages(self.config.join("bookmarks.tsv"), &pages);
+    }
+
+    pub fn rename_bookmark(&self, url: &str, title: &str) {
+        let mut pages = self.bookmarks();
+        for page in pages.iter_mut().filter(|p| p.url == url) {
+            page.title = title.into();
+        }
+        Self::write_pages(self.config.join("bookmarks.tsv"), &pages);
+    }
+
+    /// Moves a bookmark one place left (-1) or right (1) on the bar.
+    pub fn move_bookmark(&self, url: &str, step: isize) {
+        let mut pages = self.bookmarks();
+        let Some(from) = pages.iter().position(|p| p.url == url) else {
+            return;
+        };
+        let Some(to) = from.checked_add_signed(step).filter(|to| *to < pages.len()) else {
+            return;
+        };
+        pages.swap(from, to);
+        Self::write_pages(self.config.join("bookmarks.tsv"), &pages);
+    }
+
     /// Newest first.
     pub fn history(&self) -> Vec<Page> {
         Self::read_pages(self.data.join("history.tsv"))

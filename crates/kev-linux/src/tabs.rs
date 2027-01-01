@@ -95,7 +95,7 @@ impl Ui {
         scroll.add(&tab_bar);
         // The + button comes right after the last tab
         let add = icon_button("add", "New tab (Ctrl+T)");
-        set_icon(&add, "add", store.settings().colors().on_primary);
+        set_icon(&add, "add", DIM);
         strip.pack_start(&scroll, false, true, 0);
         strip.pack_start(&add, false, false, 0);
 
@@ -279,30 +279,12 @@ impl Ui {
     }
 
     pub fn show_bookmarks(&self) {
-        for child in self.bookmarks.children() {
-            self.bookmarks.remove(&child);
-        }
-        let saved = self.store.bookmarks();
-        for page in saved.iter().take(10) {
-            let name = if page.title.is_empty() {
-                &page.url
-            } else {
-                &page.title
-            };
-            let label = gtk::Label::new(Some(name));
-            label.set_ellipsize(pango::EllipsizeMode::End);
-            label.set_max_width_chars(18);
-            let button = gtk::Button::new();
-            button.add(&label);
-            button.set_tooltip_text(Some(&page.url));
-            button.set_focus_on_click(false);
-            let (ui, url) = (self.clone(), page.url.clone());
-            button.connect_clicked(move |_| ui.load(&url));
-            self.bookmarks.pack_start(&button, false, false, 0);
-        }
-        self.bookmarks.show_all();
-        let wanted = self.store.settings().bookmarks_bar && !saved.is_empty();
-        self.bookmarks.set_visible(wanted);
+        crate::bookmarks::fill(self);
+    }
+
+    /// The database holding site icons, which private and Tor tabs never add to.
+    pub fn favicons(&self) -> Option<webkit2gtk::FaviconDatabase> {
+        self.normal.get()?.favicon_database()
     }
 
     /// Where normal tabs keep cookies and other site data.
@@ -326,8 +308,8 @@ impl Ui {
         self.store.save_session(&urls);
     }
 
-    /// Runs a change made on the settings page.
-    fn change_setting(&self, key: &str, value: &str) {
+    /// Runs a change made on the settings page or in the Privacy Centre.
+    pub fn change_setting(&self, key: &str, value: &str) {
         let Some(view) = self.current() else { return };
         if key == "allow" {
             // "Visit anyway" on the warning page
@@ -370,6 +352,10 @@ impl Ui {
                 return;
             }
             ("proxy", "off") => self.store.set("proxy", ""),
+            ("restart", "now") => {
+                crate::privacy::restart_now(self);
+                return;
+            }
             ("identity", "new") => {
                 crate::privacy::new_identity(self);
                 return;

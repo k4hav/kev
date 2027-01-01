@@ -55,6 +55,17 @@ fn restart(ui: &Ui) {
     ui.window.close();
 }
 
+/// Tells the next Kev to open the same tabs again.
+pub const RESUME: &str = "KEV_RESUME";
+static KEEP_TABS: AtomicBool = AtomicBool::new(false);
+
+/// Restarts to apply settings, keeping the open tabs.
+pub fn restart_now(ui: &Ui) {
+    KEEP_TABS.store(true, Ordering::Relaxed);
+    ui.save_session();
+    restart(ui);
+}
+
 /// After a new identity, the old tabs must not be saved again on the way out.
 pub fn forget_tabs() -> bool {
     FORGET_TABS.load(Ordering::Relaxed)
@@ -68,6 +79,9 @@ pub fn start_again() {
     let started = std::env::current_exe().and_then(|program| {
         let mut command = Command::new(program);
         media::restore_env(&mut command);
+        if KEEP_TABS.load(Ordering::Relaxed) {
+            command.env(RESUME, "1");
+        }
         command.spawn()
     });
     if let Err(error) = started {

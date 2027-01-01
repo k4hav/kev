@@ -1,8 +1,8 @@
-//! Toolbar actions: address bar, ad blocker panel and menu.
+//! Toolbar actions: address bar and menu.
 
 use crate::{tabs::Ui, widgets::*};
 use gtk::{glib, pango, prelude::*};
-use kev_core::{HOME_PAGE, store::host_of};
+use kev_core::HOME_PAGE;
 use webkit2gtk::WebViewExt;
 
 pub fn connect(ui: &Ui) {
@@ -35,7 +35,14 @@ pub fn connect(ui: &Ui) {
     ui.show_bookmarks();
 
     let u = ui.clone();
-    ui.shield.connect_clicked(move |_| shield_panel(&u));
+    ui.shield.connect_clicked(move |_| crate::centre::open(&u));
+    ui.shield.set_tooltip_text(Some("Privacy Centre"));
+    if crate::media::tor() {
+        ui.shield.set_label("Tor");
+        ui.shield.set_always_show_image(true);
+        ui.shield.style_context().add_class("kev-tor");
+    }
+    crate::bookmarks::watch(ui);
     let u = ui.clone();
     ui.downloads
         .connect_clicked(move |_| crate::downloads::panel(&u));
@@ -118,66 +125,6 @@ pub(crate) fn label(text: &str, class: &str) -> gtk::Label {
     label
 }
 
-fn switch_row(text: &str, active: bool) -> (gtk::Box, gtk::Switch) {
-    let line = gtk::Box::new(gtk::Orientation::Horizontal, 24);
-    let toggle = gtk::Switch::new();
-    toggle.set_active(active);
-    toggle.set_valign(gtk::Align::Center);
-    line.pack_start(&label(text, "kev-body"), true, true, 0);
-    line.pack_end(&toggle, false, false, 0);
-    (line, toggle)
-}
-
-/// The shield button: turn blocking off for one site or everywhere.
-fn shield_panel(ui: &Ui) {
-    let Some(view) = ui.current() else { return };
-    let host = host_of(&view.uri().unwrap_or_default()).to_string();
-    let (panel, content) = popover(&ui.shield);
-    let on = ui.store.settings().adblock;
-
-    let name = if host.is_empty() { "Ad blocker" } else { &host };
-    content.pack_start(&label(name, "kev-heading"), false, false, 4);
-    let (all_line, all) = switch_row("Block ads and trackers", on);
-    let (site_line, site) = switch_row("Block on this site", !ui.store.site_allowed(&host));
-    if !host.is_empty() {
-        site.set_sensitive(on);
-        content.pack_start(&site_line, false, false, 4);
-    }
-    content.pack_start(&all_line, false, false, 4);
-    let status = label(&ui.blocker.status(), "kev-dim");
-    content.pack_start(&status, false, false, 4);
-    let update = gtk::Button::with_label("Update filter lists");
-    update.style_context().add_class("kev-filled");
-    content.pack_start(&update, false, false, 0);
-
-    let (u, v) = (ui.clone(), view.clone());
-    let changed = move || {
-        u.refresh_all_blocking();
-        u.sync_buttons();
-        v.reload();
-    };
-    let (site_switch, reload, site_host) = (site.clone(), changed.clone(), host.clone());
-    let store = ui.store.clone();
-    all.connect_active_notify(move |toggle| {
-        store.set("adblock", if toggle.is_active() { "on" } else { "off" });
-        site_switch.set_sensitive(toggle.is_active() && !site_host.is_empty());
-        reload();
-    });
-    let store = ui.store.clone();
-    site.connect_active_notify(move |toggle| {
-        store.set_site_allowed(&host, !toggle.is_active());
-        changed();
-    });
-    let blocker = ui.blocker.clone();
-    update.connect_clicked(move |_| {
-        blocker.update(true);
-        status.set_text(&blocker.status());
-    });
-
-    content.show_all();
-    panel.popup();
-}
-
 fn menu_panel(ui: &Ui) {
     let (panel, content) = popover(&ui.menu);
     let item = |icon: &str, text: &str, keys: &str, action: fn(&Ui)| {
@@ -240,6 +187,7 @@ fn menu_panel(ui: &Ui) {
         "Ctrl Shift N",
         Ui::new_private_tab,
     );
+    item("shield", "Privacy Centre", "", crate::centre::open);
     item("settings", "Settings", "Ctrl ,", |u| {
         u.load("kev://settings")
     });
