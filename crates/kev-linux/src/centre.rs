@@ -77,6 +77,13 @@ pub fn open(ui: &Ui) {
         content.pack_start(&line, false, false, 3);
     };
 
+    let full = button(
+        "Open full Privacy Centre",
+        "kev-filled",
+        Box::new(|ui| ui.load("kev://privacy")),
+    );
+    content.pack_start(&full, false, false, 4);
+
     let restart = button(
         "Restart Kev to apply changes",
         "kev-filled",

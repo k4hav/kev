@@ -84,6 +84,22 @@ pub struct Settings {
     /// Tells sites the time zone is UTC and the language is English. Off by
     /// default: YouTube can stop playing after about a minute with it on.
     pub standard_locale: bool,
+    pub block_javascript: bool,
+    pub block_webgl: bool,
+    pub block_webaudio: bool,
+    pub block_autoplay: bool,
+    pub block_popups: bool,
+    pub block_location: bool,
+    pub block_camera: bool,
+    pub block_notifications: bool,
+    pub block_pings: bool,
+    pub block_storage: bool,
+    pub block_3p_scripts: bool,
+    pub block_3p_frames: bool,
+    pub save_history: bool,
+    pub remember_logins: bool,
+    pub clear_downloads_on_close: bool,
+    pub onboarded: bool,
 }
 
 impl Default for Settings {
@@ -112,6 +128,22 @@ impl Default for Settings {
             proxy: String::new(),
             tor: false,
             standard_locale: false,
+            block_javascript: false,
+            block_webgl: false,
+            block_webaudio: false,
+            block_autoplay: false,
+            block_popups: true,
+            block_location: false,
+            block_camera: false,
+            block_notifications: false,
+            block_pings: true,
+            block_storage: false,
+            block_3p_scripts: false,
+            block_3p_frames: false,
+            save_history: true,
+            remember_logins: true,
+            clear_downloads_on_close: false,
+            onboarded: false,
         }
     }
 }
@@ -120,6 +152,53 @@ impl Settings {
     pub fn search_url(&self) -> &'static str {
         let found = SEARCH_ENGINES.iter().find(|(id, ..)| *id == self.search);
         found.unwrap_or(&SEARCH_ENGINES[0]).2
+    }
+
+    fn flag_mut(&mut self, key: &str) -> Option<&mut bool> {
+        Some(match key {
+            "bookmarks_bar" => &mut self.bookmarks_bar,
+            "restore_tabs" => &mut self.restore_tabs,
+            "adblock" => &mut self.adblock,
+            "memory_saver" => &mut self.memory_saver,
+            "safe_browsing" => &mut self.safe_browsing,
+            "https_only" => &mut self.https_only,
+            "third_party_cookies" => &mut self.third_party_cookies,
+            "clean_links" => &mut self.clean_links,
+            "search_commands" => &mut self.search_commands,
+            // The old name is still read
+            "search_brave" | "search_browsers" => &mut self.search_browsers,
+            "cookie_popups" => &mut self.cookie_popups,
+            "forget_on_close" => &mut self.forget_on_close,
+            "search_images" => &mut self.search_images,
+            "hardware_acceleration" => &mut self.hardware_acceleration,
+            "video_compat" => &mut self.video_compat,
+            "fingerprint_protection" => &mut self.fingerprint_protection,
+            "webrtc" => &mut self.webrtc,
+            "tor" => &mut self.tor,
+            "standard_locale" => &mut self.standard_locale,
+            "block_javascript" => &mut self.block_javascript,
+            "block_webgl" => &mut self.block_webgl,
+            "block_webaudio" => &mut self.block_webaudio,
+            "block_autoplay" => &mut self.block_autoplay,
+            "block_popups" => &mut self.block_popups,
+            "block_location" => &mut self.block_location,
+            "block_camera" => &mut self.block_camera,
+            "block_notifications" => &mut self.block_notifications,
+            "block_pings" => &mut self.block_pings,
+            "block_storage" => &mut self.block_storage,
+            "block_3p_scripts" => &mut self.block_3p_scripts,
+            "block_3p_frames" => &mut self.block_3p_frames,
+            "save_history" => &mut self.save_history,
+            "remember_logins" => &mut self.remember_logins,
+            "clear_downloads_on_close" => &mut self.clear_downloads_on_close,
+            "onboarded" => &mut self.onboarded,
+            _ => return None,
+        })
+    }
+
+    /// An on/off setting by its name in settings.txt.
+    pub fn flag(&self, key: &str) -> bool {
+        self.clone().flag_mut(key).is_some_and(|flag| *flag)
     }
 
     pub fn colors(&self) -> Accent {
@@ -207,29 +286,13 @@ impl Store {
             match key {
                 "search" => settings.search = value.into(),
                 "accent" => settings.accent = value.into(),
-                "bookmarks_bar" => settings.bookmarks_bar = value == "on",
-                "restore_tabs" => settings.restore_tabs = value == "on",
-                "adblock" => settings.adblock = value == "on",
-                "memory_saver" => settings.memory_saver = value == "on",
-                "safe_browsing" => settings.safe_browsing = value == "on",
-                "https_only" => settings.https_only = value == "on",
-                "third_party_cookies" => settings.third_party_cookies = value == "on",
-                "clean_links" => settings.clean_links = value == "on",
                 "background" => settings.background = value.into(),
-                "search_commands" => settings.search_commands = value == "on",
-                // The old name is still read
-                "search_brave" | "search_browsers" => settings.search_browsers = value == "on",
-                "cookie_popups" => settings.cookie_popups = value == "on",
-                "forget_on_close" => settings.forget_on_close = value == "on",
-                "search_images" => settings.search_images = value == "on",
-                "hardware_acceleration" => settings.hardware_acceleration = value == "on",
-                "video_compat" => settings.video_compat = value == "on",
-                "fingerprint_protection" => settings.fingerprint_protection = value == "on",
-                "webrtc" => settings.webrtc = value == "on",
                 "proxy" => settings.proxy = value.into(),
-                "tor" => settings.tor = value == "on",
-                "standard_locale" => settings.standard_locale = value == "on",
-                _ => {}
+                _ => {
+                    if let Some(flag) = settings.flag_mut(key) {
+                        *flag = value == "on";
+                    }
+                }
             }
         }
         // Tor mode is only as safe as these
@@ -332,7 +395,7 @@ impl Store {
     }
 
     pub fn add_history(&self, url: &str, title: &str) {
-        if !url.starts_with("http") {
+        if !url.starts_with("http") || !self.settings().save_history {
             return;
         }
         let mut pages = self.history();

@@ -3,6 +3,7 @@
 pub mod net;
 pub mod offline;
 pub mod pages;
+pub mod privacy;
 pub mod safety;
 pub mod search;
 pub mod store;

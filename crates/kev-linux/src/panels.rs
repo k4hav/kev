@@ -37,11 +37,6 @@ pub fn connect(ui: &Ui) {
     let u = ui.clone();
     ui.shield.connect_clicked(move |_| crate::centre::open(&u));
     ui.shield.set_tooltip_text(Some("Privacy Centre"));
-    if crate::media::tor() {
-        ui.shield.set_label("Tor");
-        ui.shield.set_always_show_image(true);
-        ui.shield.style_context().add_class("kev-tor");
-    }
     crate::bookmarks::watch(ui);
     let u = ui.clone();
     ui.downloads
@@ -187,7 +182,9 @@ fn menu_panel(ui: &Ui) {
         "Ctrl Shift N",
         Ui::new_private_tab,
     );
-    item("shield", "Privacy Centre", "", crate::centre::open);
+    item("shield", "Privacy Centre", "", |ui| {
+        ui.load("kev://privacy")
+    });
     item("settings", "Settings", "Ctrl ,", |u| {
         u.load("kev://settings")
     });

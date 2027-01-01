@@ -15,7 +15,10 @@ mod wallpaper;
 mod widgets;
 
 use gtk::{gdk, gio, glib, prelude::*};
-use kev_core::{pages, store::Store};
+use kev_core::{
+    pages,
+    store::{Settings, Store},
+};
 use std::rc::Rc;
 use tao::{
     event::{Event, WindowEvent},
@@ -63,6 +66,9 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
         store.save_session(&[]);
         let _ = std::fs::remove_file(store.data_dir().join("cookies.sqlite"));
     }
+    if store.settings().clear_downloads_on_close {
+        store.clear_downloads();
+    }
     theme::apply(store.settings().colors());
     // Native GTK widgets: lighter than an HTML toolbar, and web pages cannot touch them
     let ui = Ui::new(vbox, window.gtk_window().clone().upcast(), store);
@@ -100,8 +106,11 @@ pub fn run(input: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
     if start.is_empty() {
         start.push(kev_core::HOME_PAGE.to_string());
     }
-    ui.blocker
-        .set_cookie_popups(ui.store.settings().cookie_popups);
+    // The very first run asks how private to be
+    if !ui.store.settings().onboarded {
+        start.insert(0, "kev://privacy".to_string());
+    }
+    ui.blocker.set_options(&ui.store.settings());
     let u = ui.clone();
     ui.blocker.clone().start(move || {
         u.refresh_blocking(&first);
@@ -175,7 +184,7 @@ fn setup_context(context: &WebContext, ui: &Ui) {
     context.set_cache_model(CacheModel::DocumentBrowser);
 
     let settings = ui.store.settings();
-    apply_privacy(context, settings.third_party_cookies);
+    apply_privacy(context, &settings);
     privacy::apply_proxy(context, &privacy::proxy_address(&settings, &ui.token));
     if settings.standard_locale {
         context.set_preferred_languages(&["en-US", "en"]);
@@ -198,7 +207,8 @@ fn setup_context(context: &WebContext, ui: &Ui) {
 }
 
 /// Blocks cookies from other sites and WebKit's cross-site tracking.
-fn apply_privacy(context: &WebContext, block: bool) {
+fn apply_privacy(context: &WebContext, settings: &Settings) {
+    let block = settings.third_party_cookies;
     if let Some(cookies) = context.cookie_manager() {
         cookies.set_accept_policy(if block {
             CookieAcceptPolicy::NoThirdParty
@@ -208,6 +218,7 @@ fn apply_privacy(context: &WebContext, block: bool) {
     }
     if let Some(manager) = context.website_data_manager() {
         manager.set_itp_enabled(block);
+        manager.set_persistent_credential_storage_enabled(settings.remember_logins);
     }
 }
 

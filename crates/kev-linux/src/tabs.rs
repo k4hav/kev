@@ -16,8 +16,8 @@ use std::{
 use webkit2gtk::{
     FindControllerExt, FindOptions, LoadEvent, NavigationPolicyDecision,
     NavigationPolicyDecisionExt, NavigationType, PolicyDecisionExt, PolicyDecisionType,
-    PrintOperationExt, ResponsePolicyDecision, ResponsePolicyDecisionExt, URIRequestExt,
-    UserContentManager, WebContext, WebContextExt, WebInspectorExt, WebViewExt,
+    PrintOperationExt, ResponsePolicyDecision, ResponsePolicyDecisionExt, SettingsExt,
+    URIRequestExt, UserContentManager, WebContext, WebContextExt, WebInspectorExt, WebViewExt,
     WebsiteDataManagerExtManual, WebsiteDataTypes,
 };
 
@@ -251,6 +251,22 @@ impl Ui {
                 .set_icon_from_pixbuf(gtk::EntryIconPosition::Secondary, None);
         }
 
+        // The shield says what needs attention
+        let style = self.shield.style_context();
+        let badge = if pages::needs_restart(&self.store.settings()) {
+            Some("Restart")
+        } else {
+            crate::media::tor().then_some("Tor")
+        };
+        if let Some(badge) = badge {
+            self.shield.set_always_show_image(true);
+            self.shield.set_label(badge);
+            style.add_class("kev-tor");
+        } else if style.has_class("kev-tor") {
+            self.shield.set_label("");
+            style.remove_class("kev-tor");
+        }
+
         let blocking = self.store.blocking(&uri);
         let (name, color) = if blocking {
             ("shield", accent.primary)
@@ -334,7 +350,34 @@ impl Ui {
             }
             _ => {}
         }
+        let pending = pages::needs_restart(&self.store.settings());
         match (key, value) {
+            ("privacy_save", changes) => {
+                for (key, value) in changes.split(',').filter_map(|c| c.split_once(':')) {
+                    // Only the switches that the page offers
+                    if kev_core::privacy::switches().any(|s| s.key == key) {
+                        self.store.set(key, value);
+                    }
+                }
+                self.put_settings_to_work();
+                kev_core::privacy::saved();
+                view.load_uri("kev://privacy?saved");
+                return;
+            }
+            ("onboard", choice) => {
+                self.store.set("onboarded", "on");
+                if choice == "default" {
+                    for switch in kev_core::privacy::switches() {
+                        let value = if switch.default { "on" } else { "off" };
+                        self.store.set(switch.key, value);
+                    }
+                    self.apply_settings();
+                    view.load_uri(kev_core::HOME_PAGE);
+                } else {
+                    view.load_uri("kev://privacy?setup");
+                }
+                return;
+            }
             ("open", id) => return crate::downloads::open(self, id),
             ("folder", id) => return crate::downloads::open_folder(self, id),
             ("wallpaper", _) => {
@@ -380,15 +423,26 @@ impl Ui {
             _ => self.store.set(key, value),
         }
         self.apply_settings();
+        // A change that does nothing yet must not go unnoticed
+        if !pending && pages::needs_restart(&self.store.settings()) {
+            crate::privacy::ask_restart(self);
+        }
     }
 
     /// Puts changed settings to work in every tab.
     fn apply_settings(&self) {
+        self.put_settings_to_work();
+        if let Some(view) = self.current() {
+            view.reload();
+        }
+    }
+
+    fn put_settings_to_work(&self) {
         let settings = self.store.settings();
         theme::apply(settings.colors());
-        self.blocker.set_cookie_popups(settings.cookie_popups);
+        self.blocker.set_options(&settings);
         for context in self.normal.get().into_iter().chain(self.private.get()) {
-            crate::apply_privacy(context, settings.third_party_cookies);
+            crate::apply_privacy(context, &settings);
             let proxy = crate::privacy::proxy_address(&settings, &self.token);
             crate::privacy::apply_proxy(context, &proxy);
             kev_core::net::set_proxy(settings.network_proxy());
@@ -398,9 +452,6 @@ impl Ui {
         }
         self.show_bookmarks();
         self.refresh_all_blocking();
-        if let Some(view) = self.current() {
-            view.reload();
-        }
         self.sync_buttons();
     }
 
@@ -412,6 +463,9 @@ impl Ui {
             // The blocker removes every script when it is off, and adds its own when on
             if self.store.settings().fingerprint_protection {
                 crate::privacy::protect(&manager, &self.token);
+            }
+            if self.store.settings().block_pings {
+                crate::privacy::block_pings(&manager);
             }
         }
     }
@@ -597,7 +651,7 @@ impl Ui {
         crate::media::configure(view, &self.store.settings());
         let ui = self.clone();
         view.connect_permission_request(move |view, request| {
-            crate::media::ask(&ui.window, view, request)
+            crate::media::ask(&ui.window, view, request, &ui.store.settings())
         });
 
         // Links that ask for a new window open in a new tab
@@ -635,6 +689,14 @@ impl Ui {
                         ui.change_setting(&key, &value);
                     }
                     return true;
+                }
+                // Page scripts can be switched off, but never for our own pages
+                if let Some(web) = WebViewExt::settings(view) {
+                    let ours = action
+                        .request()
+                        .and_then(|request| request.uri())
+                        .is_some_and(|target| target.starts_with("kev:"));
+                    web.set_enable_javascript_markup(ours || !ui.store.settings().block_javascript);
                 }
                 let ctrl = action.modifiers() & gtk::gdk::ModifierType::CONTROL_MASK.bits() != 0;
                 let button = action.mouse_button();
@@ -826,10 +888,6 @@ impl Ui {
             .user_content_manager(&manager)
             .web_context(context)
             .build();
-        let settings = self.current().and_then(|view| WebViewExt::settings(&view));
-        if let Some(settings) = settings {
-            WebViewExt::set_settings(&view, &settings);
-        }
         let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
         page.pack_start(&view, true, true, 0);
         self.add_tab(&page, &view, switch);
@@ -971,6 +1029,11 @@ fn allowed_action(page: &str, key: &str, value: &str) -> bool {
     let offline = key.starts_with("offline_");
     if page.starts_with("kev://settings") {
         !offline && !matches!(key, "open" | "folder" | "allow" | "search_open")
+    } else if page.starts_with("kev://privacy") {
+        matches!(
+            key,
+            "privacy_save" | "onboard" | "tor" | "proxy" | "identity" | "restart"
+        )
     } else if page.starts_with("kev://downloads") {
         matches!(key, "open" | "folder") || (key == "clear" && value == "downloads")
     } else if page.starts_with("kev://offline") {

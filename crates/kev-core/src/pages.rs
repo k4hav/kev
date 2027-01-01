@@ -95,7 +95,7 @@ fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn shell(title: &str, settings: &Settings, body: &str) -> String {
+pub(crate) fn shell(title: &str, settings: &Settings, body: &str) -> String {
     let c = settings.colors();
     format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\">\
@@ -232,6 +232,9 @@ pub fn render(url: &str, store: &Store, token: &str, note: &str) -> String {
     let settings = store.settings();
     if let Some((_, query)) = url.split_once("kev://blocked") {
         return blocked(&settings, query, token);
+    }
+    if url.starts_with("kev://privacy") {
+        return crate::privacy::page(url, store, token);
     }
     if let Some(rest) = url.strip_prefix("kev://search") {
         let query = rest.split_once("q=").map_or("", |(_, q)| q);

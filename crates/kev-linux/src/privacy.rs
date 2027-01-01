@@ -35,6 +35,17 @@ pub fn protect(manager: &UserContentManager, secret: &str) {
     ));
 }
 
+/// Stops link pings and beacons in one tab. WebKit's own setting for this does nothing.
+pub fn block_pings(manager: &UserContentManager) {
+    manager.add_script(&UserScript::new(
+        include_str!("pings.js"),
+        UserContentInjectedFrames::AllFrames,
+        UserScriptInjectionTime::Start,
+        &["http://*/*", "https://*/*"],
+        &[],
+    ));
+}
+
 /// The proxy to use. In Tor mode each run gets its own name, which makes Tor use
 /// a different route from earlier runs.
 pub fn proxy_address(settings: &Settings, secret: &str) -> String {
@@ -155,6 +166,12 @@ pub fn new_identity(ui: &Ui) {
             None => finish(),
         }
     });
+}
+
+/// Asks to restart, right after a change that needs one.
+pub fn ask_restart(ui: &Ui) {
+    let question = "This change does nothing until Kev restarts. Restart now?";
+    confirm(ui, question, "Restart now", restart_now);
 }
 
 /// Removes one site's cookies, storage and history, and reloads the page.

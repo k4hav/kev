@@ -79,10 +79,15 @@ pub fn configure(view: &WebView, settings: &Settings) {
         web.set_enable_mediasource(true);
         web.set_enable_media_capabilities(true);
         web.set_enable_encrypted_media(true);
-        web.set_enable_media_stream(true);
+        web.set_enable_media_stream(!settings.block_camera);
+        web.set_media_playback_requires_user_gesture(settings.block_autoplay);
+        web.set_javascript_can_open_windows_automatically(!settings.block_popups);
+        web.set_enable_webaudio(!settings.block_webaudio);
+        web.set_enable_html5_local_storage(!settings.block_storage);
+        web.set_enable_html5_database(!settings.block_storage);
         // WebRTC can show sites your real address, so it is off unless asked for
         web.set_enable_webrtc(settings.webrtc);
-        web.set_enable_webgl(true);
+        web.set_enable_webgl(!settings.block_webgl);
         web.set_enable_smooth_scrolling(true);
         web.set_enable_developer_extras(true);
         // Looking names up early would go around the proxy
@@ -98,7 +103,12 @@ pub fn configure(view: &WebView, settings: &Settings) {
 
 /// Asks before a site gets the camera, microphone, location or notifications.
 /// Anything else is left to WebKit, which refuses it.
-pub fn ask(window: &gtk::Window, view: &WebView, request: &PermissionRequest) -> bool {
+pub fn ask(
+    window: &gtk::Window,
+    view: &WebView,
+    request: &PermissionRequest,
+    settings: &Settings,
+) -> bool {
     let wanted = if request.is::<UserMediaPermissionRequest>() {
         "use your camera, microphone or screen"
     } else if request.is::<GeolocationPermissionRequest>() {
@@ -108,6 +118,13 @@ pub fn ask(window: &gtk::Window, view: &WebView, request: &PermissionRequest) ->
     } else {
         return false;
     };
+    let refused = (request.is::<UserMediaPermissionRequest>() && settings.block_camera)
+        || (request.is::<GeolocationPermissionRequest>() && settings.block_location)
+        || (request.is::<NotificationPermissionRequest>() && settings.block_notifications);
+    if refused {
+        request.deny();
+        return true;
+    }
     // These would tell a site who you are
     if tor() && !request.is::<NotificationPermissionRequest>() {
         request.deny();
