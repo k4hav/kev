@@ -1,7 +1,18 @@
 name: Build
 
-# Runs only when started by hand: Actions tab > Build > Run workflow
-on: workflow_dispatch
+# Linux, Windows and macOS (beta) build on every push, every pull request, and by hand
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+# A newer push cancels the older run, which saves Actions minutes
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -27,7 +38,7 @@ jobs:
       - name: Upload binary
         uses: actions/upload-artifact@v4
         with:
-          name: kev-${{ runner.os }}
+          name: kev-${{ runner.os }}${{ runner.os == 'macOS' && '-beta' || '' }}
           path: |
             target/release/kev
             target/release/kev.exe
