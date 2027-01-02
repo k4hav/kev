@@ -6,5 +6,18 @@ edition.workspace = true
 [dependencies]
 kev-core.workspace = true
 tao.workspace = true
-wry.workspace = true
+wry = { workspace = true, features = ["devtools"] }
 serde_json = "1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+adblock = { version = "0.12", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+webview2-com = "0.39"
+windows = "0.62"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Needs macOS 14: this is how Tor and proxies reach the engine
+wry = { workspace = true, features = ["devtools", "mac-proxy"] }
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-web-kit = "0.3"

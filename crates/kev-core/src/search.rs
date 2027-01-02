@@ -56,7 +56,9 @@ fn file_hit(path: &Path, detail: String) -> Hit {
 /// Results in groups: (heading, hits). Slow, so call it away from the UI thread.
 pub fn search(store: &Store, query: &str) -> Vec<(&'static str, Vec<Hit>)> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+    // Windows names the home folder differently
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    let Some(home) = home.map(PathBuf::from) else {
         return Vec::new();
     };
     if words.is_empty() {
@@ -89,6 +91,8 @@ fn commands(home: &Path, words: &[String]) -> Vec<Hit> {
         ".bash_history",
         ".zsh_history",
         ".local/share/fish/fish_history",
+        // PowerShell
+        "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
     ] {
         let bytes = fs::read(home.join(file)).unwrap_or_default();
         for line in String::from_utf8_lossy(&bytes).lines().rev() {
@@ -132,7 +136,7 @@ const CHROMIUM: [(&str, &str); 7] = [
 ];
 
 /// Firefox-based browsers, relative to the home folder.
-const FIREFOX: [(&str, &str); 7] = [
+const FIREFOX: [(&str, &str); 9] = [
     ("Firefox", ".mozilla/firefox"),
     ("Firefox", ".config/mozilla/firefox"),
     ("Firefox", "snap/firefox/common/.mozilla/firefox"),
@@ -140,6 +144,8 @@ const FIREFOX: [(&str, &str); 7] = [
     ("Zen", ".zen"),
     ("Floorp", ".floorp"),
     ("Waterfox", ".waterfox"),
+    ("Firefox", "AppData/Roaming/Mozilla/Firefox/Profiles"),
+    ("Firefox", "Library/Application Support/Firefox/Profiles"),
 ];
 
 // Both give: seconds since 1970, address, title
@@ -162,6 +168,32 @@ fn folders(path: &Path) -> Vec<PathBuf> {
     entries.map(|e| e.path()).filter(|p| p.is_dir()).collect()
 }
 
+/// Where Chromium-based browsers keep their profiles on Windows and macOS,
+/// relative to the home folder.
+const CHROMIUM_ELSEWHERE: [(&str, &str); 12] = [
+    (
+        "Brave",
+        "AppData/Local/BraveSoftware/Brave-Browser/User Data",
+    ),
+    ("Chrome", "AppData/Local/Google/Chrome/User Data"),
+    ("Chromium", "AppData/Local/Chromium/User Data"),
+    ("Edge", "AppData/Local/Microsoft/Edge/User Data"),
+    ("Vivaldi", "AppData/Local/Vivaldi/User Data"),
+    ("Opera", "AppData/Roaming/Opera Software/Opera Stable"),
+    (
+        "Brave",
+        "Library/Application Support/BraveSoftware/Brave-Browser",
+    ),
+    ("Chrome", "Library/Application Support/Google/Chrome"),
+    ("Chromium", "Library/Application Support/Chromium"),
+    ("Edge", "Library/Application Support/Microsoft Edge"),
+    ("Vivaldi", "Library/Application Support/Vivaldi"),
+    (
+        "Opera",
+        "Library/Application Support/com.operasoftware.Opera",
+    ),
+];
+
 /// Every history database of every profile: (browser, file, query).
 fn history_files(home: &Path) -> Vec<(&'static str, PathBuf, &'static str)> {
     // Normal installs, then Flatpak ones, which have a home of their own
@@ -169,14 +201,19 @@ fn history_files(home: &Path) -> Vec<(&'static str, PathBuf, &'static str)> {
     let mut configs = vec![home.join(".config"), home.join("snap/chromium/common")];
     configs.extend(apps.iter().map(|app| app.join("config")));
     let mut found = Vec::new();
-    for config in &configs {
-        for (browser, place) in CHROMIUM {
-            let root = config.join(place);
-            for profile in folders(&root).into_iter().chain([root.clone()]) {
-                let file = profile.join("History");
-                if file.is_file() {
-                    found.push((browser, file, CHROMIUM_QUERY));
-                }
+    let linux = configs.iter().flat_map(|config| {
+        CHROMIUM
+            .iter()
+            .map(move |(browser, place)| (*browser, config.join(place)))
+    });
+    let elsewhere = CHROMIUM_ELSEWHERE
+        .iter()
+        .map(|(browser, place)| (*browser, home.join(place)));
+    for (browser, root) in linux.chain(elsewhere) {
+        for profile in folders(&root).into_iter().chain([root.clone()]) {
+            let file = profile.join("History");
+            if file.is_file() {
+                found.push((browser, file, CHROMIUM_QUERY));
             }
         }
     }

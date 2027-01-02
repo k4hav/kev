@@ -4,6 +4,13 @@
 use crate::store::Store;
 use std::{fs, io, path::PathBuf, time::SystemTime};
 
+/// Linux saves the whole page in one MHTML file; elsewhere it is the page's HTML.
+const KIND: &str = if cfg!(target_os = "linux") {
+    "mhtml"
+} else {
+    "html"
+};
+
 #[derive(Clone)]
 pub struct Saved {
     pub id: String,
@@ -52,7 +59,7 @@ impl Store {
                 .as_millis()
                 .to_string(),
         };
-        let file = self.offline_dir().join(format!("{id}.mhtml"));
+        let file = self.offline_dir().join(format!("{id}.{KIND}"));
         Ok((id, file))
     }
 
@@ -79,14 +86,14 @@ impl Store {
     /// The file of a listed page. Unknown ids give nothing.
     pub fn saved_file(&self, id: &str) -> Option<PathBuf> {
         let known = self.saved_pages().iter().any(|p| p.id == id);
-        known.then(|| self.offline_dir().join(format!("{id}.mhtml")))
+        known.then(|| self.offline_dir().join(format!("{id}.{KIND}")))
     }
 
     pub fn remove_saved(&self, id: &str) {
         if self.saved_file(id).is_none() {
             return;
         }
-        for kind in ["mhtml", "txt"] {
+        for kind in [KIND, "txt"] {
             let _ = fs::remove_file(self.offline_dir().join(format!("{id}.{kind}")));
         }
         let mut pages = self.saved_pages();

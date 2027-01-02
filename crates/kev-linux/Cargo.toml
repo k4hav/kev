@@ -8,6 +8,4 @@ tao.workspace = true
 kev-core.workspace = true
 gtk = "0.18"
 webkit2gtk = { version = "2.0", features = ["v2_40"] }
-adblock = { version = "0.12", features = ["content-blocking"] }
-serde_json = "1"
 javascriptcore = { package = "javascriptcore-rs", version = "1" }

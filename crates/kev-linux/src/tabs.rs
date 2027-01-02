@@ -684,7 +684,7 @@ impl Ui {
                     // The warning page may only allow a site, not change settings
                     let page = view.uri().unwrap_or_default();
                     if let Some((key, value)) = pages::parse_action(&target, &ui.token)
-                        && allowed_action(&page, &key, &value)
+                        && pages::allowed_action(&page, &key, &value)
                     {
                         ui.change_setting(&key, &value);
                     }
@@ -1025,26 +1025,6 @@ impl Ui {
 }
 
 /// Each built-in page may only send its own kind of link.
-fn allowed_action(page: &str, key: &str, value: &str) -> bool {
-    let offline = key.starts_with("offline_");
-    if page.starts_with("kev://settings") {
-        !offline && !matches!(key, "open" | "folder" | "allow" | "search_open")
-    } else if page.starts_with("kev://privacy") {
-        matches!(
-            key,
-            "privacy_save" | "onboard" | "tor" | "proxy" | "identity" | "restart"
-        )
-    } else if page.starts_with("kev://downloads") {
-        matches!(key, "open" | "folder") || (key == "clear" && value == "downloads")
-    } else if page.starts_with("kev://offline") {
-        offline
-    } else if page.starts_with("kev://search") {
-        key == "search_open"
-    } else {
-        page.starts_with("kev://blocked") && key == "allow"
-    }
-}
-
 fn is_private(view: &webkit2gtk::WebView) -> bool {
     view.context().is_some_and(|context| context.is_ephemeral())
 }

@@ -8,6 +8,18 @@
   #tabs { height: 40px; gap: 6px; background: #08090c; }
   #bar { height: 48px; border-radius: 24px 24px 0 0; }
   #marks { height: 32px; overflow: hidden; }
+  #sheet { height: 44px; gap: 6px; overflow-x: auto; white-space: nowrap; scrollbar-width: none;
+           animation: drop .2s ease-out; }
+  #sheet[hidden] { display: none; }
+  @keyframes drop { from { opacity: 0; transform: translateY(-6px); } }
+  #sheet button { width: auto; height: 30px; padding: 0 14px; background: #ffffff0f; display: block; }
+  #sheet button.main { background: var(--p); color: #15161d; font-weight: 600; }
+  #sheet input { height: 30px; padding: 0 14px; border-radius: 999px; background: #ffffff12; max-width: 320px; }
+  #sheet span { color: #a9a9b8; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; flex: none; }
+  .tab.private { outline: 1px dashed #b79cff; outline-offset: -1px; }
+  .tab.private.on { background: #3a2a63; }
+  #bar #badge { width: auto; padding: 0 12px; background: #ffb4a8; color: #15161d; font-weight: 700; display: block; }
+  #bar #badge[hidden] { display: none; }
   @keyframes grow { from { width: 0; min-width: 0; opacity: 0; } }
   @keyframes pulse { to { background: var(--p); color: #15161d; border-radius: 12px; } }
   #download.busy { animation: pulse .7s ease-in-out infinite alternate; }
@@ -52,33 +64,36 @@
   <button data-cmd="forward" title="Forward"></button>
   <button data-cmd="reload" title="Reload"></button>
   <button data-cmd="home" title="Home"></button>
-  <div id="box"><input id="address" placeholder="Search or enter address" spellcheck="false">
+  <div id="box"><input id="address" placeholder="Search or enter address" spellcheck="false" list="places">
+    <datalist id="places"></datalist>
     <button id="star" data-cmd="bookmark" title="Bookmark this page"></button></div>
-  <button id="shield" data-cmd="shield" title="Ad blocker for this site"></button>
-  <button data-cmd="history" title="History"></button>
+  <button id="badge" data-cmd="privacy" hidden></button>
+  <button id="shield" data-cmd="shield" title="Protection for this site"></button>
   <button id="download" data-cmd="downloads" title="Downloads"></button>
-  <button data-cmd="settings" title="Settings"></button>
+  <button id="menu" data-cmd="menu" title="Menu"></button>
 </div>
 <div class="row" id="marks"></div>
+<div class="row" id="sheet" hidden></div>
 <script>
   const ICONS = __ICONS__;
   const send = (cmd, arg) => window.ipc.postMessage(JSON.stringify({ cmd, arg: String(arg ?? '') }));
   const address = document.getElementById('address');
   const names = { back: 'back', forward: 'forward', reload: 'reload', home: 'home',
-                  history: 'history', settings: 'settings', downloads: 'download' };
+                  menu: 'menu', downloads: 'download' };
   for (const button of document.querySelectorAll('#bar button')) {
     button.innerHTML = ICONS[names[button.dataset.cmd]] || '';
     button.onclick = () => send(button.dataset.cmd);
   }
   address.onkeydown = e => { if (e.key === 'Enter') { send('go', address.value); address.blur(); } };
-  address.onfocus = () => setTimeout(() => address.select());
+  address.onfocus = () => { setTimeout(() => address.select()); send('suggest'); };
 
   function element(tag, props) { return Object.assign(document.createElement(tag), props); }
 
   // The site's icon, or the first letter of its title
-  function siteIcon(tab) {
+  function siteIcon(tab, allowed) {
     const letter = element('b', { textContent: (tab.title || 'N')[0].toUpperCase() });
-    if (!/^https?:/.test(tab.url)) return letter;
+    // Private tabs and proxies: the toolbar must not fetch anything itself
+    if (!allowed || tab.private || !/^https?:/.test(tab.url)) return letter;
     const image = element('img', { src: new URL('/favicon.ico', tab.url).href });
     image.onerror = () => image.replaceWith(letter);
     return image;
@@ -91,7 +106,7 @@
   add.onclick = () => send('new');
   document.getElementById('tabs').append(add);
 
-  function renderTabs(list) {
+  function renderTabs(list, icons) {
     for (const [id, box] of known) {
       if (list.some(tab => tab.id === id)) continue;
       known.delete(id);
@@ -106,32 +121,124 @@
         known.set(tab.id, box);
         add.before(box);
       }
-      box.className = tab.active ? 'tab on' : 'tab';
+      box.className = (tab.active ? 'tab on' : 'tab') + (tab.private ? ' private' : '');
       box.title = tab.title;
       const title = element('span', { textContent: tab.title || 'New tab' });
       const close = element('button', { innerHTML: ICONS.close });
       close.onclick = e => { e.stopPropagation(); send('close', tab.id); };
-      box.replaceChildren(siteIcon(tab), ...(tab.active ? [title] : []), close);
+      box.replaceChildren(siteIcon(tab, icons), ...(tab.active ? [title] : []), close);
     }
   }
 
+  // One row under the bar serves as every menu, since a dropdown would be cut off
+  const sheet = document.getElementById('sheet');
+  sheet.onwheel = e => sheet.scrollLeft += e.deltaY;
+  let open = '';
+  let state = { status: '', blocking: false, host: '' };
+  function closeSheet() {
+    if (!open) return;
+    open = '';
+    sheet.hidden = true;
+    send('height', 0);
+  }
+  function openSheet(name, items) {
+    open = name;
+    sheet.hidden = false;
+    const close = element('button', { textContent: '\u2715', title: 'Close' });
+    close.onclick = closeSheet;
+    sheet.replaceChildren(close, ...items);
+    send('height', 44);
+  }
+  function toggle(name, items) { open === name ? closeSheet() : openSheet(name, items()); }
+  // An action in a menu. It closes the menu unless `stay` is set.
+  function item(text, run, main, stay) {
+    const button = element('button', { textContent: text, className: main ? 'main' : '' });
+    button.onclick = () => { if (!stay) closeSheet(); run(); };
+    return button;
+  }
+  const command = (text, name, arg, main) => item(text, () => send(name, arg), main);
+  const note = text => element('span', { textContent: text });
+
+  document.getElementById('menu').onclick = () => toggle('menu', () => [
+    command('Privacy Centre', 'privacy', '', true), command('New private tab', 'private'),
+    command('Reopen closed tab', 'reopen'), item('Find on page', () => findSheet()),
+    command('Save offline', 'save'), command('History', 'history'), command('Downloads', 'downloads'),
+    command('Offline pages', 'offline'),
+    command('Search computer', 'search'), command('Zoom +', 'zoom-in'),
+    command('Zoom \u2212', 'zoom-out'), command('Print', 'print'),
+    command('Full screen', 'fullscreen'), command('Developer tools', 'devtools'),
+    command('Update block lists', 'update-lists'), command('Settings', 'settings'),
+    note(state.status),
+  ]);
+  document.getElementById('shield').onclick = () => toggle('shield', () => {
+    const items = [command('Privacy Centre', 'privacy', '', true)];
+    if (state.host) {
+      // Wiping a site takes a second click
+      const forget = item('Forget this site', () => {
+        if (forget.dataset.sure) { closeSheet(); send('forget-site'); }
+        forget.dataset.sure = 1;
+        forget.textContent = 'Click again: erase ' + state.host;
+      }, false, true);
+      items.push(command((state.blocking ? 'Allow ads on ' : 'Block ads on ') + state.host, 'site'), forget);
+    }
+    return [...items, note(state.status)];
+  });
+  function findSheet() {
+    const text = element('input', { placeholder: 'Find on page' });
+    const next = back => text.value && send(back ? 'find-previous' : 'find-next', text.value);
+    text.onkeydown = e => {
+      if (e.key === 'Enter') next(e.shiftKey);
+      if (e.key === 'Escape') closeSheet();
+    };
+    openSheet('find', [text, item('Next', () => next(false), true, true),
+      item('Previous', () => next(true), false, true)]);
+    text.focus();
+  }
+  function showStatus() { openSheet('status', [note(state.status)]); }
+  function bookmarkSheet(page) {
+    const title = element('input', { value: page.title || page.url });
+    const rename = () => send('bm-rename', page.url + '\t' + title.value);
+    title.onkeydown = e => { if (e.key === 'Enter') { closeSheet(); rename(); } };
+    openSheet('bookmark', [command('Open', 'go', page.url, true),
+      command('New tab', 'bm-open-new', page.url), command('Private tab', 'bm-private', page.url),
+      title, item('Rename', rename), command('\u2190 Move', 'bm-left', page.url),
+      command('Move \u2192', 'bm-right', page.url), command('Remove', 'bm-remove', page.url),
+      command('Hide bar', 'bm-hide')]);
+  }
+  function suggest(pages) {
+    document.getElementById('places').replaceChildren(
+      ...pages.map(page => element('option', { value: page.url, label: page.title })));
+  }
+  addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+
   // Titles come from web pages, so they are only ever set as text
-  function render(state) {
+  let shown; // the tab the address bar belongs to
+  function render(next) {
+    state = next;
     document.documentElement.style.setProperty('--p', state.accent);
-    renderTabs(state.tabs);
+    renderTabs(state.tabs, state.icons);
     document.getElementById('download').classList.toggle('busy', state.downloading);
 
-    if (document.activeElement !== address) address.value = state.url;
+    const active = state.tabs.find(tab => tab.active)?.id;
+    // What is being typed stays, until another tab takes over
+    if (document.activeElement !== address || active !== shown) address.value = state.url;
+    shown = active;
     const star = document.getElementById('star');
     star.innerHTML = state.bookmarked ? ICONS['star-filled'] : ICONS.star;
     star.className = state.bookmarked ? 'on-accent' : '';
     const shield = document.getElementById('shield');
     shield.innerHTML = state.blocking ? ICONS.shield : ICONS['shield-off'];
     shield.className = state.blocking ? 'on-accent' : '';
+    const badge = document.getElementById('badge');
+    badge.hidden = !state.badge;
+    badge.textContent = state.badge;
 
     document.getElementById('marks').replaceChildren(...state.bookmarks.map(page => {
-      const button = element('button', { textContent: page.title || page.url, title: page.url });
+      const button = element('button', { textContent: page.title || page.url,
+        title: page.url + '  (right-click for options)' });
       button.onclick = () => send('go', page.url);
+      button.oncontextmenu = e => { e.preventDefault(); bookmarkSheet(page); };
       return button;
     }));
   }

@@ -75,6 +75,27 @@ pub fn token() -> String {
     format!("{one:x}{two:x}")
 }
 
+/// Which changes a page may ask for. Each page only gets its own.
+pub fn allowed_action(page: &str, key: &str, value: &str) -> bool {
+    let offline = key.starts_with("offline_");
+    if page.starts_with("kev://settings") {
+        !offline && !matches!(key, "open" | "folder" | "allow" | "search_open")
+    } else if page.starts_with("kev://privacy") {
+        matches!(
+            key,
+            "privacy_save" | "onboard" | "tor" | "proxy" | "proxy_set" | "identity" | "restart"
+        )
+    } else if page.starts_with("kev://downloads") {
+        matches!(key, "open" | "folder") || (key == "clear" && value == "downloads")
+    } else if page.starts_with("kev://offline") {
+        offline
+    } else if page.starts_with("kev://search") {
+        key == "search_open"
+    } else {
+        page.starts_with("kev://blocked") && key == "allow"
+    }
+}
+
 /// Reads "kev://set?token=..&key=..&value=..". Returns (key, value).
 pub fn parse_action(url: &str, token: &str) -> Option<(String, String)> {
     let query = url.split_once("set")?.1.split_once('?')?.1;
@@ -196,15 +217,26 @@ main>form{width:100%;margin-bottom:8px}
 ";
 
 /// The settings that are read only once, as this run started.
-static STARTED: OnceLock<[bool; 4]> = OnceLock::new();
+static STARTED: OnceLock<Vec<String>> = OnceLock::new();
 
-fn startup_only(settings: &Settings) -> [bool; 4] {
-    [
-        settings.hardware_acceleration,
-        settings.video_compat,
-        settings.standard_locale,
-        settings.forget_on_close,
-    ]
+fn startup_only(settings: &Settings) -> Vec<String> {
+    let mut values = vec![
+        settings.hardware_acceleration.to_string(),
+        settings.video_compat.to_string(),
+        settings.standard_locale.to_string(),
+        settings.forget_on_close.to_string(),
+    ];
+    // Windows and macOS read these only when the engine starts
+    if !cfg!(target_os = "linux") {
+        values.extend([
+            settings.tor.to_string(),
+            settings.proxy.clone(),
+            settings.webrtc.to_string(),
+            settings.third_party_cookies.to_string(),
+            settings.block_autoplay.to_string(),
+        ]);
+    }
+    values
 }
 
 /// Records the settings that only take effect when Kev starts.
@@ -312,14 +344,22 @@ fn computer(store: &Store, settings: &Settings, token: &str, query: &str) -> Str
         hints += &hint(
             "image",
             "To search text inside screenshots",
-            "sudo pacman -S tesseract tesseract-data-eng",
+            install_command(
+                "sudo pacman -S tesseract tesseract-data-eng",
+                "winget install UB-Mannheim.TesseractOCR",
+                "brew install tesseract",
+            ),
         );
     }
     if settings.search_browsers && !installed("sqlite3") {
         hints += &hint(
             "history",
             "To include other browsers' history",
-            "sudo pacman -S sqlite",
+            install_command(
+                "sudo pacman -S sqlite",
+                "winget install SQLite.SQLite",
+                "brew install sqlite",
+            ),
         );
     }
     let body = format!(
@@ -346,9 +386,22 @@ document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{\
 const t=document.createElement('textarea');t.value=b.dataset.copy;document.body.append(t);t.select();\
 document.execCommand('copy');t.remove();b.textContent='Copied';b.classList.add('on')})</script>";
 
+fn install_command<'a>(linux: &'a str, windows: &'a str, mac: &'a str) -> &'a str {
+    if cfg!(windows) {
+        windows
+    } else if cfg!(target_os = "macos") {
+        mac
+    } else {
+        linux
+    }
+}
+
 fn installed(program: &str) -> bool {
     let paths = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&paths).any(|folder| folder.join(program).is_file())
+    std::env::split_paths(&paths).any(|folder| {
+        let file = folder.join(program);
+        file.is_file() || file.with_extension("exe").is_file()
+    })
 }
 
 fn hint(symbol: &str, title: &str, command: &str) -> String {
@@ -485,18 +538,13 @@ fn home(store: &Store, settings: &Settings) -> String {
         ("plain", _) => ("home", String::new()),
         _ => ("home glow", String::new()),
     };
-    // Only Linux has the computer search
-    let scope = if cfg!(target_os = "linux") {
-        format!(
-            "<div class=chips><button class=\"chip on\" data-a=\"{action}\" data-p=\"Search the web\">Web</button>\
+    let scope = format!(
+        "<div class=chips><button class=\"chip on\" data-a=\"{action}\" data-p=\"Search the web\">Web</button>\
              <button class=chip data-a=\"kev://search\" data-p=\"Files, commands, history\">This computer</button></div>\
              <script>document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{{\
              document.querySelectorAll('[data-a]').forEach(o=>o.classList.toggle('on',o===b));\
              f.action=b.dataset.a;q.placeholder=b.dataset.p;q.focus()}})</script>"
-        )
-    } else {
-        String::new()
-    };
+    );
     let offset = UTC_OFFSET.load(Ordering::Relaxed);
     let body = format!(
         "<div class=\"{class}\" style=\"{style}\"><div class=mark>kev</div>\
@@ -678,15 +726,13 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
         WALLPAPER_SCRIPT.replace("TOKEN", token)
     };
     let clear = |value: &str| format!("<a class=chip href=\"{}\">Clear</a>", link("clear", value));
-    let cookie_row = if cfg!(target_os = "linux") {
+    let cookie_row = {
         row(
             "cookie",
             "Block third-party cookies",
             "Some sign-in pages may need this off",
             switch("third_party_cookies", settings.third_party_cookies),
         )
-    } else {
-        String::new()
     };
     let saver = if cfg!(target_os = "linux") {
         format!(
@@ -706,9 +752,9 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
         (0, "search", "Search", true),
         (1, "palette", "Appearance", true),
         (2, "tabs", "On startup", true),
-        (6, "computer", "Computer search", linux),
+        (6, "computer", "Computer search", true),
         (3, "bolt", "Performance", linux),
-        (7, "image", "Video and graphics", linux),
+        (7, "image", "Video and graphics", !cfg!(target_os = "macos")),
         (4, "shield", "Security", true),
         (5, "cookie", "Privacy", true),
     ]
@@ -716,7 +762,7 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
     .filter(|(.., shown)| *shown)
     .map(|(id, symbol, name, _)| format!("<a href=#s{id}>{}{name}</a>", icon(symbol, "#ffffff")))
     .collect();
-    let computer_search = if linux {
+    let computer_search = {
         format!(
             "<h2 id=s6>Computer search</h2><div class=card>{}{}{}</div>",
             row(
@@ -738,29 +784,27 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
                 switch("search_images", settings.search_images)
             ),
         )
-    } else {
-        String::new()
     };
-    let video = if linux {
-        format!(
-            "<h2 id=s7>Video and graphics</h2><div class=card>{}{}</div>",
-            row(
-                "bolt",
-                "Hardware acceleration",
-                "Lets the graphics card draw pages. Restart Kev to apply",
-                switch("hardware_acceleration", settings.hardware_acceleration)
-            ),
-            row(
-                "image",
-                "Video compatibility mode",
-                "Turn on if videos stop or stay black, then restart Kev",
-                switch("video_compat", settings.video_compat)
-            ),
-        )
-    } else {
+    let mut video = row(
+        "bolt",
+        "Hardware acceleration",
+        "Lets the graphics card draw pages. Restart Kev to apply",
+        switch("hardware_acceleration", settings.hardware_acceleration),
+    );
+    if linux {
+        video += &row(
+            "image",
+            "Video compatibility mode",
+            "Turn on if videos stop or stay black, then restart Kev",
+            switch("video_compat", settings.video_compat),
+        );
+    }
+    let video = if cfg!(target_os = "macos") {
         String::new()
+    } else {
+        format!("<h2 id=s7>Video and graphics</h2><div class=card>{video}</div>")
     };
-    let privacy = if linux {
+    let privacy = {
         let mut proxy = format!(
             "<a class=chip href=\"{}\">Set address</a>",
             link("proxy", "choose")
@@ -827,8 +871,6 @@ fn settings_page(settings: &Settings, token: &str, note: &str) -> String {
             ),
         ]
         .concat()
-    } else {
-        String::new()
     };
     let restart = if needs_restart(settings) {
         format!(

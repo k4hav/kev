@@ -2,3 +2,13 @@
 name = "kev-core"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+serde_json = "1"
+
+# Windows matches requests itself; the others hand WebKit a list of rules
+[target.'cfg(target_os = "windows")'.dependencies]
+adblock = { version = "0.12", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+adblock = { version = "0.12", features = ["content-blocking"] }

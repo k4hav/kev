@@ -295,7 +295,24 @@ pub fn switches() -> impl Iterator<Item = &'static Switch> {
     GROUPS.iter().flat_map(|group| group.3)
 }
 
+/// Switches the engine on this system gives us no way to honour.
+fn unavailable(key: &str) -> bool {
+    match key {
+        "standard_locale" => !cfg!(target_os = "linux"),
+        // Safari's engine never saves passwords for an app like Kev
+        "remember_logins" => cfg!(target_os = "macos"),
+        _ => false,
+    }
+}
+
 fn toggle(switch: &Switch, settings: &Settings, locked: bool) -> String {
+    if unavailable(switch.key) {
+        return format!(
+            "<div class=opt><div class=say><b>{}</b><p class=good>{}</p>\
+             <p class=bad>Not available on this system.</p></div></div>",
+            switch.title, switch.good,
+        );
+    }
     let on = settings.flag(switch.key);
     let bit = |value: bool| u8::from(value);
     format!(
@@ -372,7 +389,47 @@ pub(crate) fn page(url: &str, store: &Store, token: &str) -> String {
         )
     };
 
-    let overlay = if !settings.onboarded {
+    // Systems without native dialogs ask these questions on the page
+    let question = url.split_once('?').map_or("", |(_, q)| q);
+    let ask = |title: &str, text: &str, button: String| {
+        format!(
+            "<div class=veil><div class=modal><h2>{title}</h2><p>{text}</p>{button}\
+             <a class=\"big ghost\" href=\"kev://privacy\">Cancel</a></div></div>"
+        )
+    };
+    let overlay = if question == "confirm-identity" {
+        ask(
+            "New identity?",
+            "Your tabs close, cookies and site data are erased, and Kev restarts.",
+            format!(
+                "<a class=big href=\"{}\">Yes, wipe me</a>",
+                link("identity", "sure")
+            ),
+        )
+    } else if question == "ask-proxy" {
+        ask(
+            "Proxy address",
+            "For example socks5://127.0.0.1:9050",
+            format!(
+                "<form id=proxy data-go=\"{}\"><input id=address value=\"{}\" autofocus \
+                 autocomplete=off spellcheck=false><button class=big>Save</button></form>",
+                link("proxy_set", ""),
+                settings.proxy.replace(['"', '<', '>'], ""),
+            ),
+        )
+    } else if question == "no-proxy" {
+        ask(
+            "Nothing was sent",
+            "Tor or a proxy is on, but this system cannot use it (macOS 14 or newer is \
+             needed). Kev will not go online without it.",
+            format!(
+                "<a class=big href=\"{}\">Leave Tor mode</a><a class=\"big ghost\" href=\"{}\">\
+                 Turn the proxy off</a>",
+                link("tor", "off"),
+                link("proxy", "off")
+            ),
+        )
+    } else if !settings.onboarded {
         format!(
             "<div class=veil><div class=modal><div class=orb>{}</div>\
              <h2>Before you browse</h2>\
@@ -500,6 +557,10 @@ button.switch:disabled{opacity:.45;cursor:not-allowed}
 @keyframes glow{50%{box-shadow:0 0 0 9px #ffffff12;transform:scale(1.025)}}
 .shake{animation:pop .45s both,shake .5s .5s 2}
 @keyframes shake{25%{transform:translateX(-9px)}75%{transform:translateX(9px)}}
+#proxy{display:flex;flex-direction:column;gap:10px;width:100%}
+#proxy input{padding:13px 16px;border-radius:14px;border:1px solid var(--line);background:var(--soft);
+  color:inherit;font:inherit}
+#proxy button{border:0;cursor:pointer}
 .later{background:none;border:0;color:var(--muted);font:inherit;font-size:11px;cursor:pointer;
   margin-top:6px;opacity:0;pointer-events:none;transition:opacity .4s}
 .later.show{opacity:.7;pointer-events:auto}
@@ -544,6 +605,11 @@ $('discard').onclick = () => {
 };
 $('save').onclick = () => {
   location.href = $('save').dataset.go + changed().map(b => b.dataset.k + ':' + (on(b) ? 'on' : 'off'));
+};
+const proxy = $('proxy');
+if (proxy) proxy.onsubmit = e => {
+  e.preventDefault();
+  location.href = proxy.dataset.go + encodeURIComponent($('address').value.trim());
 };
 const later = $('later');
 if (later) {
