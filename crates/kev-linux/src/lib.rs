@@ -191,6 +191,10 @@ fn setup_context(context: &WebContext, ui: &Ui) {
     }
 
     if context.is_ephemeral() {
+        // Site icons for private tabs: WebKit keeps them in memory and writes nothing
+        // for a private context, so the folder stays empty
+        let icons = ui.store.data_dir().join("favicons-private");
+        context.set_favicon_database_directory(icons.to_str());
         privacy::watch_downloads(context, ui);
         return;
     }

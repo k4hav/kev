@@ -8,6 +8,7 @@
   #tabs { height: 40px; gap: 6px; background: #08090c; }
   #bar { height: 48px; border-radius: 24px 24px 0 0; }
   #marks { height: 32px; overflow: hidden; }
+  #marks img { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
   #sheet { height: 44px; gap: 6px; overflow-x: auto; white-space: nowrap; scrollbar-width: none;
            animation: drop .2s ease-out; }
   #sheet[hidden] { display: none; }
@@ -90,11 +91,15 @@
   function element(tag, props) { return Object.assign(document.createElement(tag), props); }
 
   // The site's icon, or the first letter of its title
+  // The page reports its own icon. The toolbar only loads an address itself
+  // when nothing is private about it.
   function siteIcon(tab, allowed) {
     const letter = element('b', { textContent: (tab.title || 'N')[0].toUpperCase() });
-    // Private tabs and proxies: the toolbar must not fetch anything itself
-    if (!allowed || tab.private || !/^https?:/.test(tab.url)) return letter;
-    const image = element('img', { src: new URL('/favicon.ico', tab.url).href });
+    const direct = allowed && !tab.private;
+    let source = tab.icon;
+    if (!source && direct && /^https?:/.test(tab.url)) source = new URL('/favicon.ico', tab.url).href;
+    if (!source || !(source.startsWith('data:') || direct)) return letter;
+    const image = element('img', { src: source });
     image.onerror = () => image.replaceWith(letter);
     return image;
   }
@@ -237,6 +242,7 @@
     document.getElementById('marks').replaceChildren(...state.bookmarks.map(page => {
       const button = element('button', { textContent: page.title || page.url,
         title: page.url + '  (right-click for options)' });
+      if (page.icon) button.prepend(element('img', { src: page.icon }));
       button.onclick = () => send('go', page.url);
       button.oncontextmenu = e => { e.preventDefault(); bookmarkSheet(page); };
       return button;

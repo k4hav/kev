@@ -42,6 +42,7 @@ const TOOLBAR_HTML: &str = include_str!("toolbar.html");
 const SHIELDS_SCRIPT: &str = include_str!("shields.js");
 const YOUTUBE_SCRIPT: &str = include_str!("../../kev-linux/src/youtube.js");
 const FINGERPRINT_SCRIPT: &str = include_str!("../../kev-linux/src/fingerprint.js");
+const ICON_SCRIPT: &str = include_str!("icon.js");
 const PINGS_SCRIPT: &str = include_str!("../../kev-linux/src/pings.js");
 const BLOCKER_NOTE: &str = "Blocks ads and trackers with EasyList and EasyPrivacy";
 /// Set by the "Restart" button, to bring the open tabs back.
@@ -79,6 +80,8 @@ pub(crate) enum Message {
     /// A command from the toolbar, or a shortcut from a page.
     Command(String, String),
     Title(u32, String),
+    /// The icon of the site in a tab.
+    Icon(u32, String),
     /// A page started or finished loading in a tab.
     Loaded(u32, String, bool),
     /// A kev://set link was clicked on one of our pages.
@@ -123,11 +126,14 @@ struct Tab {
     page: Rc<Page>,
     title: String,
     url: String,
+    icon: String,
     zoom: f64,
     private: bool,
 }
 
 struct Browser {
+    /// Icons of bookmarked sites, by host.
+    icons: std::collections::HashMap<String, String>,
     store: Store,
     /// The settings as this run started: some only take effect at a restart.
     started: Settings,
@@ -287,7 +293,7 @@ impl Browser {
             .iter()
             .enumerate()
             .map(|(i, t)| {
-                json!({ "id": t.id, "title": t.title, "url": t.url, "private": t.private,
+                json!({ "id": t.id, "title": t.title, "url": t.url, "private": t.private, "icon": t.icon,
                         "active": i == self.active })
             })
             .collect();
@@ -296,7 +302,10 @@ impl Browser {
             saved
                 .iter()
                 .take(10)
-                .map(|p| json!({ "url": p.url, "title": p.title }))
+                .map(|p| {
+                    json!({ "url": p.url, "title": p.title,
+                                "icon": self.icons.get(host_of(&p.url)) })
+                })
                 .collect()
         } else {
             Vec::new()
@@ -317,7 +326,7 @@ impl Browser {
             "bookmarked": self.store.is_bookmarked(&tab.url),
             "blocking": self.store.blocking(&tab.url),
             "accent": settings.colors().primary,
-            // Icons of private sites would be fetched outside the private tab
+            // Whether the toolbar may load an icon by itself, which would skip a proxy
             "icons": self.started.network_proxy().is_empty(),
             "downloading": self.store.downloading(),
             "badge": badge,
@@ -403,14 +412,20 @@ impl Browser {
                 serve(&store, &token, &from_engine(&request.uri().to_string()))
             })
             .with_initialization_script(shortcuts)
+            .with_initialization_script_for_main_only(
+                ICON_SCRIPT.replace("TOKEN", &self.token),
+                true,
+            )
             .with_ipc_handler(move |request| {
                 if let Some((token, name)) = request.body().split_once(' ')
                     && token == secret
                 {
-                    let _ = p1.send_event(match name.strip_prefix("wallpaper:") {
-                        Some(picture) => Message::Wallpaper(picture.into()),
-                        None => Message::Command(name.into(), String::new()),
-                    });
+                    let message = match name.split_once(':') {
+                        Some(("wallpaper", picture)) => Message::Wallpaper(picture.into()),
+                        Some(("icon", picture)) => Message::Icon(id, picture.into()),
+                        _ => Message::Command(name.into(), String::new()),
+                    };
+                    let _ = p1.send_event(message);
                 }
             })
             .with_navigation_handler(move |raw| {
@@ -492,6 +507,7 @@ impl Browser {
             page,
             title: String::new(),
             url,
+            icon: String::new(),
             zoom: 1.0,
             private,
         })
@@ -620,6 +636,25 @@ impl Browser {
         let _ = self.toolbar.evaluate_script("showStatus()");
     }
 
+    /// Keeps the icons of bookmarked sites for the bookmarks bar. Nothing else is
+    /// written, and private tabs add nothing.
+    fn keep_icons(&mut self) {
+        let bookmarks = self.store.bookmarks();
+        let wanted = |host: &str| bookmarks.iter().any(|p| host_of(&p.url) == host);
+        let before = self.icons.clone();
+        self.icons.retain(|host, _| wanted(host));
+        for tab in self.tabs.iter().filter(|t| !t.private) {
+            let host = host_of(&tab.url);
+            if tab.icon.starts_with("data:") && wanted(host) {
+                self.icons.insert(host.into(), tab.icon.clone());
+            }
+        }
+        if before != self.icons {
+            let file = self.store.data_dir().join("icons.json");
+            let _ = std::fs::write(file, Value::from_iter(self.icons.clone()).to_string());
+        }
+    }
+
     /// Removes one site's cookies, storage and history, and reloads the page.
     fn forget_site(&mut self) {
         let Some(tab) = self.tabs.get(self.active) else {
@@ -672,6 +707,7 @@ impl Browser {
             "bookmark" => {
                 let (url, title) = (tab.url.clone(), tab.title.clone());
                 self.store.toggle_bookmark(&url, &title);
+                self.keep_icons();
             }
             "site" => {
                 let host = host_of(&tab.url).to_string();
@@ -745,7 +781,10 @@ impl Browser {
             "close-current" => return self.close(self.active),
             "bm-open-new" => self.open(window, arg, false),
             "bm-private" => self.open(window, arg, true),
-            "bm-remove" => self.store.remove_bookmark(arg),
+            "bm-remove" => {
+                self.store.remove_bookmark(arg);
+                self.keep_icons();
+            }
             "bm-left" => self.store.move_bookmark(arg, -1),
             "bm-right" => self.store.move_bookmark(arg, 1),
             "bm-hide" => self.store.set("bookmarks_bar", "off"),
@@ -1025,7 +1064,12 @@ pub fn run(input: Option<String>, folder: PathBuf) -> Result<(), Box<dyn std::er
         });
     let toolbar = engine::configure(toolbar, &started).build_as_child(&window)?;
 
+    let icons = std::fs::read_to_string(store.data_dir().join("icons.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
     let mut browser = Browser {
+        icons,
         context,
         token,
         guard: Guard::start(&store),
@@ -1123,10 +1167,26 @@ pub fn run(input: Option<String>, folder: PathBuf) -> Result<(), Box<dyn std::er
                             tab.title = title;
                         }
                     }
+                    Message::Icon(id, icon) => {
+                        // It comes from a page: accept only something an <img> can show
+                        let picture = ["data:image/", "https://", "http://"]
+                            .iter()
+                            .any(|start| icon.starts_with(start));
+                        if let Some(tab) = browser.tabs.iter_mut().find(|t| t.id == id)
+                            && picture
+                            && icon.len() < 150_000
+                        {
+                            tab.icon = icon;
+                            browser.keep_icons();
+                        }
+                    }
                     Message::Loaded(id, url, finished) => {
                         if let Some(tab) = browser.tabs.iter_mut().find(|t| t.id == id)
                             && url != "about:blank"
                         {
+                            if host_of(&tab.url) != host_of(&url) {
+                                tab.icon.clear();
+                            }
                             tab.url = url.clone();
                             *tab.page.url.borrow_mut() = url.clone();
                             tab.page.blocking.set(browser.store.blocking(&url));

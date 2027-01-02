@@ -351,16 +351,30 @@ pub(crate) fn page(url: &str, store: &Store, token: &str) -> String {
     let link = |key: &str, value: &str| format!("kev://set?token={token}&key={key}&value={value}");
     let colour = settings.colors().primary;
 
-    let mut sections = String::new();
-    for (index, (name, mark, note, list)) in GROUPS.iter().enumerate() {
+    // The sidebar, the panels and the overview's rows all follow the same list
+    let item = |id: &str, mark: &str, name: &str| {
+        format!(
+            "<button class=item data-to={id}>{}<span>{name}</span><i></i></button>",
+            icon(mark, "currentColor")
+        )
+    };
+    let mut nav = item("overview", "home", "Overview") + &item("anonymity", "link", "Anonymity");
+    let mut panels = String::new();
+    let mut summary = String::new();
+    for (name, mark, note, list) in GROUPS {
+        let id = name.split(' ').next().unwrap_or(name).to_lowercase();
         let rows: String = list
             .iter()
             .map(|s| toggle(s, &settings, settings.tor && LOCKED_BY_TOR.contains(&s.key)))
             .collect();
-        sections.push_str(&format!(
-            "<section style=\"animation-delay:{}ms\"><header><span class=lead>{}</span>\
-             <div><h3>{name}</h3><small>{note}</small></div></header>{rows}</section>",
-            120 + index * 80,
+        nav.push_str(&item(&id, mark, name));
+        panels.push_str(&format!(
+            "<section class=panel id={id}><h2>{name}</h2><p class=intro>{note}</p>\
+             <div class=card>{rows}</div></section>"
+        ));
+        summary.push_str(&format!(
+            "<button class=\"row sum\" data-to={id}><span class=lead>{}</span>\
+             <span class=text>{name}<small></small></span><span class=cells></span></button>",
             icon(mark, colour),
         ));
     }
@@ -462,6 +476,14 @@ pub(crate) fn page(url: &str, store: &Store, token: &str) -> String {
         String::new()
     };
 
+    let route = if settings.tor {
+        "Tor is on"
+    } else if !settings.proxy.is_empty() {
+        "Going through your proxy"
+    } else {
+        "Direct connection"
+    };
+
     let saved = if saved_now {
         "<div class=toast>Saved. Your future self says thanks.</div>"
     } else {
@@ -469,24 +491,25 @@ pub(crate) fn page(url: &str, store: &Store, token: &str) -> String {
     };
 
     let body = format!(
-        "<style>{STYLE}</style><div class=pc>\
-         <div class=hero><div class=radar><i></i><i></i><i></i>{}</div>\
-         <h1>Privacy Centre</h1><p id=verdict></p>\
-         <div class=meter><span id=fill></span></div><small id=score></small>\
-         <div class=presets><button class=chip data-preset=def>Default (sensible)</button>\
-         <button class=chip data-preset=max>Maximum (paranoid)</button></div></div>\
-         <section class=net><header><span class=lead>{}</span><div><h3>Anonymity</h3>\
-         <small>Tor hides your address. A proxy moves it. These apply at once.</small></div>\
-         </header><div class=acts>{tor}<a class=chip href=\"{}\">New identity</a>{proxy}</div>\
-         <p class=good>Sites cannot see where you really are.</p>\
+        "<style>{STYLE}</style><main class=\"wide pc\"><h1>Privacy Centre</h1><nav>{nav}</nav><div>\
+         <section class=panel id=overview>\
+         <div class=\"card score\"><div class=figure><b id=score></b><span>of your switches \
+         protect you</span></div><p id=verdict></p>\
+         <div class=presets><button class=chip data-preset=def>Use sensible defaults</button>\
+         <button class=chip data-preset=max>Lock everything down</button></div></div>\
+         <div class=card><button class=\"row sum\" data-to=anonymity><span class=lead>{}</span>\
+         <span class=text>Anonymity<small>{route}</small></span></button>{summary}</div>\
+         <p class=foot><a href=kev://settings>All other settings</a></p></section>\
+         <section class=panel id=anonymity><h2>Anonymity</h2>\
+         <p class=intro>Tor hides your address. A proxy moves it. These apply at once.</p>\
+         <div class=\"card net\"><div class=acts>{tor}<a class=chip href=\"{}\">New identity</a>\
+         {proxy}</div><p class=good>Sites cannot see where you really are.</p>\
          <p class=bad>Tor is slow, many sites throw captchas, and Kev is not the Tor Browser.</p>\
-         </section><div class=grid>{sections}</div>\
-         <p class=foot><a class=chip href=kev://settings>All other settings</a></p></div>\
+         </div></section>{panels}</div></main>\
          <div class=bar id=bar><span id=count></span><button class=chip id=discard>Discard</button>\
          <button class=\"chip on\" id=save data-go=\"{}\">Save changes</button></div>\
          {saved}{overlay}<script>{SCRIPT}</script>",
-        icon("shield", colour),
-        icon("lock", colour),
+        icon("link", colour),
         link("identity", "new"),
         link("privacy_save", ""),
     );
@@ -494,46 +517,50 @@ pub(crate) fn page(url: &str, store: &Store, token: &str) -> String {
 }
 
 const STYLE: &str = "
-.pc{max-width:1120px;margin:0 auto;padding:36px 24px 130px}
-.hero{display:flex;flex-direction:column;align-items:center;text-align:center;margin-bottom:28px;
-  animation:rise .5s ease-out both}
-.hero h1{margin:14px 0 6px;font-size:40px}
-.hero p{margin:0 0 14px;color:var(--muted);min-height:20px}
-.radar{position:relative;width:96px;height:96px;display:grid;place-items:center}
-.radar svg{width:40px;height:40px;stroke:var(--p)}
-.radar i{position:absolute;inset:18px;border:1px solid var(--p);border-radius:50%;opacity:0;
-  animation:ring 3s ease-out infinite}
-.radar i:nth-child(2){animation-delay:1s}.radar i:nth-child(3){animation-delay:2s}
-@keyframes ring{from{transform:scale(.7);opacity:.8}to{transform:scale(1.9);opacity:0}}
-.meter{width:min(420px,100%);height:8px;border-radius:9px;background:var(--soft);overflow:hidden}
-.meter span{display:block;height:100%;width:0;border-radius:9px;background:var(--p);
-  transition:width .7s cubic-bezier(.2,.9,.3,1.3)}
-.hero>small{color:var(--muted);margin-top:6px}
-.presets,.acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:14px}
-.grid{columns:2 440px;column-gap:18px}
-section{break-inside:avoid;background:var(--card);border:1px solid var(--line);border-radius:20px;
-  padding:6px 20px 8px;margin-bottom:18px;animation:rise .5s ease-out both;
-  transition:border-color .25s}
-section:hover{border-color:#ffffff2b}
-section header{display:flex;gap:14px;align-items:center;padding:14px 0}
-h3{margin:0;font-size:17px}
-section small{color:var(--muted)}
-.net{padding-bottom:14px}.net .acts{justify-content:flex-start;margin:0 0 10px}
-.opt{display:flex;gap:16px;align-items:center;padding:13px 0;border-top:1px solid var(--line)}
+.pc{padding-bottom:130px}
+.pc nav button,.sum{font:inherit;color:inherit;border:0;background:none;text-align:left;cursor:pointer}
+.item{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;font-weight:500;
+  color:#c3c1cd;transition:background .15s,color .15s}
+.pc .item{color:#c3c1cd}
+.item svg{width:18px;height:18px;opacity:.75}
+.item span{flex:1}
+.item:hover{background:var(--soft)}
+.pc .item.here{background:var(--c);color:#fff}
+.item i{width:7px;height:7px;border-radius:50%}
+.item.dirty i{background:var(--p)}
+.panel{display:none}.panel.here{display:block;animation:rise .2s ease-out}
+.pc h2{font-size:20px;letter-spacing:-.3px;text-transform:none;color:inherit;margin:0 0 4px}
+.intro{color:var(--muted);margin:0 0 16px}
+.score{padding:22px 22px 20px;margin-bottom:14px;gap:12px}
+.figure{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.figure b{font-size:48px;line-height:1;letter-spacing:-2px;color:var(--p);
+  font-variant-numeric:tabular-nums}
+.figure span,.score p{color:var(--muted)}.score p{margin:0;min-height:20px}
+.presets,.acts{display:flex;gap:8px;flex-wrap:wrap}
+.sum{width:100%}.sum:hover{background:var(--soft)}
+.row.sum+.row.sum{border-top:1px solid var(--line)}
+.cells{display:flex;gap:4px}
+.cells i{width:9px;height:18px;border-radius:3px;background:#ffffff17;transition:background .2s}
+.cells i.safe{background:var(--p)}
+.net{padding:18px}.acts{margin-bottom:12px}
+.opt{display:flex;gap:20px;align-items:center;padding:15px 18px}
+.opt+.opt{border-top:1px solid var(--line)}
 .say{flex:1;min-width:0}.say b{font-weight:600}
-.good,.bad{margin:3px 0 0;font-size:12.5px;color:var(--muted)}
-.good::before{content:'+ ';color:#6fd69a;font-weight:700}
-.bad::before{content:'\\2212  ';color:#ff9d8a;font-weight:700}
-button.switch{border:0;padding:0;cursor:pointer;transition:background .25s,transform .15s}
-button.switch:active{transform:scale(.88)}
+.good,.bad{margin:4px 0 0;padding-left:16px;text-indent:-16px;font-size:12.5px;color:var(--muted)}
+.good::before{content:'+';display:inline-block;width:16px;text-indent:0;color:#6fd69a;font-weight:700}
+.bad::before{content:'\\2212';display:inline-block;width:16px;text-indent:0;color:#ff9d8a;
+  font-weight:700}
+button.switch{border:0;padding:0;cursor:pointer;transition:background .25s}
 button.switch:disabled{opacity:.45;cursor:not-allowed}
-.switch::after{transition:left .3s cubic-bezier(.3,1.6,.5,1)}
+button:focus-visible{outline:2px solid var(--p);outline-offset:-2px}
 .opt.changed .say b::after{content:' \\2022';color:var(--p)}
-.foot{text-align:center}
+.foot{margin:16px 4px;color:var(--muted);font-size:13px}.foot a{text-decoration:underline}
+@media(max-width:760px){.pc nav{display:flex;flex-direction:row;overflow-x:auto;position:static;
+  margin-bottom:16px}.item{white-space:nowrap}.cells{display:none}}
 .bar{position:fixed;left:50%;bottom:22px;display:flex;gap:12px;align-items:center;
-  padding:10px 10px 10px 22px;background:#1d1e25;border:1px solid var(--p);border-radius:999px;
+  padding:10px 10px 10px 22px;z-index:3;background:#1d1e25;border:1px solid var(--p);border-radius:999px;
   box-shadow:0 20px 50px #000c;white-space:nowrap;font-weight:600;
-  transform:translate(-50%,160%);transition:transform .4s cubic-bezier(.2,.9,.3,1.3);z-index:3}
+  transform:translate(-50%,160%);transition:transform .25s ease-out}
 .bar.show{transform:translate(-50%,0)}
 .toast{position:fixed;left:50%;top:18px;transform:translateX(-50%);padding:10px 20px;
   border-radius:999px;background:var(--p);color:var(--op);font-weight:600;z-index:3;
@@ -584,16 +611,44 @@ const verdicts = [[0, 'Bold. Advertisers would like to send you flowers.'],
   [75, 'Suspicious of everyone. Good instincts.'],
   [92, 'Maximum paranoia. Some websites will cry, and so might you.']];
 function refresh() {
-  const safe = all.filter(b => on(b) != b.dataset.inv).length;
-  const score = Math.round(100 * safe / all.length);
-  $('fill').style.width = score + '%';
-  $('score').textContent = score + '% locked down';
+  const safe = b => on(b) != b.dataset.inv;
+  const score = Math.round(100 * all.filter(safe).length / all.length);
+  $('score').textContent = score + '%';
   $('verdict').textContent = verdicts.filter(v => score >= v[0]).pop()[1];
   const count = changed().length;
   for (const b of all) b.parentElement.classList.toggle('changed', on(b) != b.dataset.on);
+  for (const panel of document.querySelectorAll('.panel')) {
+    const own = [...panel.querySelectorAll('button.switch')];
+    if (!own.length) continue;
+    const row = document.querySelector('.sum[data-to=' + panel.id + ']');
+    row.querySelector('small').textContent = own.filter(safe).length + ' of ' + own.length
+      + ' protecting you';
+    row.querySelector('.cells').replaceChildren(...own.map(b => {
+      const cell = document.createElement('i');
+      cell.className = safe(b) ? 'safe' : '';
+      return cell;
+    }));
+    document.querySelector('.item[data-to=' + panel.id + ']')
+      .classList.toggle('dirty', own.some(b => on(b) != b.dataset.on));
+  }
   $('count').textContent = count + (count == 1 ? ' change not saved' : ' changes not saved');
   $('bar').classList.toggle('show', count > 0);
 }
+// One panel at a time, and the same one again after a save or reload
+function show(name) {
+  if (!$(name)) name = 'overview';
+  for (const panel of document.querySelectorAll('.panel'))
+    panel.classList.toggle('here', panel.id == name);
+  for (const item of document.querySelectorAll('.item'))
+    item.classList.toggle('here', item.dataset.to == name);
+  try { sessionStorage.setItem('panel', name); } catch {}
+  scrollTo(0, 0);
+}
+for (const button of document.querySelectorAll('[data-to]'))
+  button.onclick = () => show(button.dataset.to);
+let last = 'overview';
+try { last = sessionStorage.getItem('panel') || last; } catch {}
+show(location.search == '?setup' ? 'overview' : last);
 for (const b of all) b.onclick = () => { b.classList.toggle('on'); refresh(); };
 for (const p of document.querySelectorAll('[data-preset]')) p.onclick = () => {
   for (const b of all) if (!b.disabled) b.classList.toggle('on', b.dataset[p.dataset.preset] == 1);
